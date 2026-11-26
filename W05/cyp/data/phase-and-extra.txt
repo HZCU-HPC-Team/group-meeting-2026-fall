@@ -1,0 +1,27 @@
+﻿==PHASE1==
+dim = 2, n = 500, k = 2, combos = 124750, threads = 1
+Using time : 51940.160156 ms
+[PHASE] read      =      0.3 ms
+[PHASE] enumerate =      1.7 ms
+[PHASE] compute   =  51940.2 ms  (��ʱ���䣬����)
+[PHASE] select+io =     38.0 ms
+[PHASE] total     =  51980.2 ms
+[PHASE] serial(no compute) = 40.1 ms  -> s = 0.0771%
+==PHASE8==
+dim = 2, n = 500, k = 2, combos = 124750, threads = 8
+Using time : 6569.333008 ms
+[PHASE] read      =      0.3 ms
+[PHASE] enumerate =      1.7 ms
+[PHASE] compute   =   6569.3 ms  (��ʱ���䣬����)
+[PHASE] select+io =     38.3 ms
+[PHASE] total     =   6609.7 ms
+[PHASE] serial(no compute) = 40.3 ms  -> s = 0.6100%
+==NESTED==
+wall=
+dim = 2, n = 200, k = 2
+Using time : 8843.819000 ms
+==SEQ==
+wall=
+dim = 2, n = 200, k = 2
+Using time : 1428.578000 ms
+
