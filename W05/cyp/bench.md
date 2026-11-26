@@ -36,6 +36,23 @@
 
 **效率 101~103% 略超 100% 不是物理常态，是噪声**：1 线程那组的中位数被 r3（51500，偏低）拉低了一点；用 r1/r2 作分母则是 8.02×（效率 100%）。结论是"**8 线程基本等于线性**"。
 
+### 并行只加在这两处
+
+```c
+/* ① 外层：组合循环并行（组合之间互不依赖） */
+#pragma omp parallel for schedule(dynamic, 64)
+for (long c = 0; c < count; c++) {
+    sums[c] = SumDistance(k, n, dim, coord, combos + c * k);
+}
+
+/* ② 组内：点对求和用 reduction（默认嵌套并行关闭 → 串行执行，求和顺序不变） */
+double chebyshevSum = 0;
+#pragma omp parallel for reduction(+:chebyshevSum) schedule(static)
+for (i = 0; i < n; i++) { ... chebyshevSum += chebyshev; }
+```
+
+编译：`gcc -O2 -fopenmp pivot_omp.c -o pivot_omp -lm`（漏 `-fopenmp` 时 `#pragma` 会被静默忽略，程序仍是单线程）。
+
 ## 3. 对照表：W04 优化版（距离矩阵 + 无锁并行）
 
 这一版是 W04 的成果，用它说明"**算法优化**"和"**加并行**"各贡献多少（W05 只做后者）。
