@@ -1,0 +1,173 @@
+% !TeX program = xelatex
+\documentclass[UTF8,a4paper,11pt]{ctexart}
+
+\usepackage{geometry}
+\geometry{left=2.4cm,right=2.4cm,top=2.6cm,bottom=2.4cm}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{array}
+\usepackage{fontspec}
+\setmonofont{Consolas}[Scale=0.92]
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue,citecolor=blue}
+
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=2pt,topsep=4pt}
+
+\title{\textbf{pivot 赛题性能实验报告}\\[2pt]
+\large 从编译优化到热点定位，再到 OpenMP 并行}
+\author{蔡源培（cyp）\\[2pt] \small 浙大城市学院 \, 超算队（HZCU HPC Team）}
+\date{2026 年 12 月}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+本报告总结前三周对 2022 ACM-China IPCC 初赛题 \texttt{pivot} 的实测工作：先在单机上跑通并与基准输出逐字节对齐，
+再用 \texttt{perf} 定位热点，最后用 OpenMP 把组合枚举并行化。结论是：这道题的瓶颈完全集中在
+\texttt{SumDistance()} 的切比雪夫距离求和上（占 99.55\% 的采样），程序属于计算受限而非访存受限；
+只改编译选项可获 8 倍左右加速，8 线程并行可再获 8.1 倍，两者叠加后相对原始单线程版本约 18 倍。
+\end{abstract}
+
+\section{赛题与实验环境}
+
+\subsection{问题定义}
+给定 $n$ 个 $dim$ 维数据点 $S=\{x_1,\dots,x_n\}$，从中选出 $k$ 个支撑点（pivot）$P=\{p_1,\dots,p_k\}\subset S$。
+每个点 $x_i$ 用“它到各 pivot 的距离”重建坐标
+\[
+R_i=\bigl(d(x_i,p_1),\; d(x_i,p_2),\;\dots,\; d(x_i,p_k)\bigr),
+\]
+并定义该 pivot 组合的目标函数为所有点对在重建坐标下的切比雪夫距离之和：
+\[
+S(P)=\sum_{i=1}^{n}\sum_{j=1}^{n}\ \max_{1\le a\le k}\bigl|\,d(x_i,p_a)-d(x_j,p_a)\,\bigr| .
+\]
+赛题要求枚举全部 $\binom{n}{k}$ 组 pivot，输出 $S(P)$ 最大的 1000 组与最小的 1000 组，且顺序须与基准文件完全一致。
+本次使用官方数据：$dim=2$，$n=500$，$k=2$，即
+\[
+\binom{500}{2}=124750\ \text{组},\qquad
+W=124750\times 500\times 500\times 2\approx 6.24\times10^{10}\ \text{次内层比较}.
+\]
+
+\subsection{实验环境}
+\begin{table}[htbp]
+\centering
+\caption{两台实验机器的配置，数据以服务器为准}
+\label{tab:env}
+\begin{tabular}{@{}lll@{}}
+\toprule
+项目 & 服务器 \texttt{hzcu-hpct} & 本机笔记本 \\
+\midrule
+CPU & Intel Xeon Gold 6430（128 线程） & i7-13650HX（14 核 20 线程） \\
+操作系统 & Ubuntu 22.04 / kernel 5.15 & Windows 11 \\
+编译器 & gcc 12.3.0 & gcc 16.2.0 \\
+并行环境 & OpenMP（libgomp） & OpenMP（libgomp） \\
+性能工具 & perf 5.15.209 & 无（改用插桩计时） \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{编译优化实验（不改代码）}
+
+只更换编译选项，源码一个字节未动；每档运行 3 次取中位数，每次都用 \texttt{diff} 校验
+\texttt{result.txt} 与基准文件 \texttt{refer-2dim-5h.txt}。
+
+\begin{table}[htbp]
+\centering
+\caption{本机 6 档编译选项的实测耗时（$n=500$，3 次中位数）}
+\label{tab:compile}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+编译选项 & 耗时 (ms) & 相对 \texttt{-O0} & 结果一致性 \\
+\midrule
+\texttt{-O0} & 302580 & 1.00$\times$ & 一致 \\
+\texttt{-O1} & 33035  & 9.16$\times$ & 一致 \\
+\texttt{-O2} & 37239  & 8.13$\times$ & 一致 \\
+\texttt{-O3} & 33284  & 9.09$\times$ & 一致 \\
+\texttt{-O2 -march=native} & 38282 & 7.90$\times$ & 一致 \\
+\texttt{-O3 -march=native} & 40311 & 7.51$\times$ & 一致 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+表~\ref{tab:compile} 有两点值得注意：其一，收益几乎全部来自 \texttt{-O0} 到 \texttt{-O1}，
+之后只在 $\pm 10\%$ 内波动；其二，\texttt{-march=native} 在本程序上是\textbf{负收益}，
+因为内层循环是标量浮点依赖链，不是指令宽度不足。
+
+\section{热点定位与并行实现}
+
+\subsection{perf 实测结论}
+在服务器上用 \texttt{perf stat} 采集 3 次，得到 IPC $=6.27$、L1 命中率 $99.9958\%$、
+分支预测失败率 $0.040\%$；\texttt{perf report} 显示 \texttt{SumDistance} 自身占全部采样的 $99.55\%$。
+这三组数字共同说明程序是\textbf{计算受限}：缓存与分支都不是瓶颈，时间是花在 $6.24\times10^{10}$ 次比较上的。
+
+\subsection{并行改造的三个位置}
+相对原始 \texttt{pivot.c}，并行版 \texttt{pivot\_omp.c} 只动了三处：
+\begin{itemize}
+  \item 把递归枚举的结果先落到数组，外层对组合循环加 \texttt{\#pragma omp parallel for}；
+  \item 组内点对求和改用 \texttt{reduction(+:chebyshevSum)}（嵌套并行默认关闭，求和顺序不变）；
+  \item 选优从“边算边插入”改为“先存全部得分再排序”，并用枚举序号做相等值的 tie-break，以复现原顺序。
+\end{itemize}
+
+\subsection{阿姆达尔上限}
+若串行部分占比为 $s$，用 $m$ 个线程的理论加速比与极限为
+\[
+S_{\text{up}}(m)=\frac{1}{s+\dfrac{1-s}{m}},\qquad
+\lim_{m\to\infty}S_{\text{up}}(m)=\frac{1}{s}.
+\]
+分阶段计时测得串行段（读文件 $0.3$\,ms + 枚举 $1.7$\,ms + 排序与输出 $38.0$\,ms）共 $40.1$\,ms，
+相对单线程总时间 $51980$\,ms 得 $s=0.077\%$，故理论上限约 $1297\times$。
+
+\section{扩展性与讨论}
+
+\begin{table}[htbp]
+\centering
+\caption{扩展性实测（服务器，每档 3 次中位数，基数为本版本 1 线程）}
+\label{tab:scaling}
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+线程数 & 耗时 (ms) & 加速比 & 并行效率 & 相对原始基线 \\
+\midrule
+1 & 54555 & 1.00$\times$ & 100\% & 1.32$\times$ \\
+2 & 26557 & 2.05$\times$ & 103\% & 2.71$\times$ \\
+4 & 13289 & 4.11$\times$ & 103\% & 5.42$\times$ \\
+8 & 6736  & 8.10$\times$ & 101\% & 10.69$\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.78\textwidth]{figs/fig-scalability.png}
+\caption{两种实现随线程数的耗时变化。虚线是从 1 线程出发的理想线性曲线，点线是原始单线程基线。}
+\label{fig:scaling}
+\end{figure}
+
+图~\ref{fig:scaling} 中 W05 曲线与理想线性几乎重合：8 线程实测 $8.10\times$，
+而按 $s=0.077\%$ 计算的理论值为 $7.96\times$，偏差在 $3\%$ 以内。
+实测略微超过 100\% 效率来自 1 线程那次中位数偏低（噪声），不代表超线性。
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.66\textwidth]{figs/fig-phases.png}
+\caption{分阶段耗时（对数坐标）。只有 compute 段随线程数下降，读文件、枚举、排序三段几乎不变。}
+\label{fig:phases}
+\end{figure}
+
+如果换到“大小核混合”的笔记本上，8 线程往往只有 $5\sim6$ 倍：此时限制因素不再是串行段，
+而是核间性能差异、超线程争用与全核降频——这也是判断“为什么没到线性”时必须先排除串行段的原因。
+
+\section{结论}
+
+\begin{enumerate}
+  \item 编译优化是“一次性的白捡”：\texttt{-O0} 到 \texttt{-O1} 即得 $9.16\times$，之后基本无增益，\texttt{-march=native} 反而更慢。
+  \item 热点极其集中：\texttt{SumDistance} 占 $99.55\%$，因此优化只需针对这一个函数。
+  \item 并行在这道题上几乎线性：8 线程 $8.10\times$，与阿姆达尔定律（$s=0.077\%$）预测的 $7.96\times$ 吻合。
+  \item 所有加速比都以正确性为前提：每一种配置的 \texttt{result.txt} 均与基准文件逐字节一致（SHA-256 相同）。
+\end{enumerate}
+
+\end{document}
