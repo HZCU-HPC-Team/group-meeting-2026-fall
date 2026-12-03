@@ -1,0 +1,105 @@
+\documentclass[12pt, a4paper]{article}
+
+% ====== 基础宏包 ======
+\usepackage[UTF8]{ctex} % 中文支持
+\usepackage{graphicx}   % 插图支持
+\usepackage{amsmath}    % 数学公式支持
+\usepackage{geometry}   % 页面边距
+\usepackage{booktabs}   % 三线表支持（排版更专业）
+\usepackage{float}     %解决浮动体
+\geometry{a4paper, left=2.5cm, right=2.5cm, top=2.5cm, bottom=2.5cm}
+
+% ====== 要素 1：标题与作者 ======
+\title{Pivot 算法性能优化与 OpenMP 并行探索报告}
+\author{组员：cyl \\ HZCU 超算队}
+\date{2026年12月2日}
+
+\begin{document}
+
+\maketitle                              %在此生成标题
+
+% ====== 要素 2：章节 ======
+\section{实验环境与基线设定}
+本次实验旨在评估多核并行及底层编译优化对 Pivot 算法性能的提升。测试在 HZCU 超算服务器（x86\_64 架构）上进行。
+
+为保证严谨性，首先测定原始代码作为基线：
+\begin{itemize}                         %生成带墨点的无序列表
+    \item \textbf{测试数据}：\texttt{uniformvector-2dim-5h.txt} (n=500, k=2)
+    \item \textbf{编译选项}：\texttt{gcc -O0} 与 \texttt{gcc -O3}
+    \item \textbf{验证标准}：所有版本的代码在运行后，均通过 \texttt{diff result.txt refer-2dim-5h.txt} 经验证，确保结果完全一致。
+\end{itemize}
+
+实验发现，仅通过将 GCC 编译选项从 \texttt{-O0} 升级为 \texttt{-O3}，程序耗时便从 495.80s下降至 73.23s，获得了 6.77 倍的加速。
+
+\section{算法热点分析与优化}
+借助 \texttt{perf} 采样与火焰图（Flame Graph）工具，我们成功定位了程序的性能瓶颈。火焰图清晰地显示 \texttt{SumDistance} 函数占据了绝大部分的执行时间。
+
+% ====== 要素 3：行间公式 ======
+根据代码结构，该函数的时间复杂度可以抽象为以下公式：
+\[
+T \approx \binom{n}{k} \times n^2 \times C_{dist}
+\]
+其中，\(C_{dist}\) 代表单次距离计算的耗时。原代码中频繁使用 \texttt{pow(..., 2)} 与 \texttt{sqrt()}，带来了巨大的底层数学库调用开销。
+
+在引入 OpenMP 并行化后，理论加速比的上限受阿姆达尔定律（Amdahl's Law）制约：
+\[
+S(n) = \frac{1}{(1-p) + \frac{p}{n}}
+\]
+经实测反推，程序的可并行比例 \(p \approx 0.934\)，理论上限加速比约为 14.2 倍。
+
+\section{并行测试数据}
+在保持算法逻辑不变的前提下，仅加入 OpenMP 指令（\texttt{reduction} 与 \texttt{parallel for}），使用 \texttt{export OMP\_NUM\_THREADS=N} 控制核心数，每档测试 3 次取中位数，结果如表 \ref{tab:benchmark} 所示：
+
+% ====== 要素 6：表格 ======
+\begin{table}[h]
+\centering
+\caption{OpenMP 扩展性测试数据 (基于 uniformvector 数据集)}
+\label{tab:benchmark}
+\begin{tabular}{lcccc}
+\toprule
+\textbf{版本 / 线程数} & \textbf{中位数耗时(s)} & \textbf{相对加速比} & \textbf{并行效率} & \textbf{diff 验证} \\
+\midrule
+原版基线 (-O3) & 73.17 & 1.00x & - & 一致 \\
+OMP 1 线程 & 52.16 & 1.40x & 100.0\% & 一致 \\
+OMP 2 线程 & 39.14 & 1.87x & 93.5\% & 一致 \\
+OMP 4 线程 & 22.91 & 3.19x & 79.8\% & 一致 \\
+OMP 8 线程 & 12.37 & 5.91x & 73.9\% & 一致 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ====== 要素 4：列表 ======
+\section{性能瓶颈深度研判}
+通过 \texttt{perf stat} 硬件采样，我们排除了锁竞争，实锤了真正的瓶颈：
+\begin{enumerate}
+    \item \textbf{锁竞争（Synchronization）不是瓶颈}：
+    根据 \texttt{perf stat} 采样，8 线程运行时 \texttt{context-switches}（上下文切换）仅为 \textbf{199 次}（1 线程时为 187 次）。极低的上下文切换率证明 \texttt{\#pragma omp critical} 并没有引发操作系统的线程阻塞与排队，锁的开销可以忽略不计。
+    
+    \item \textbf{CPU 算力“虚胖”与核心闲置}：
+    在申请并运行 8 线程的情况下，实测 \texttt{CPUs utilized}（实际 CPU 利用率）仅为 \textbf{4.25（即 425\%）}。这表明有将近一半的物理计算核心处于 \textbf{闲置（idle）} 状态，算力并没有被完全压榨。
+    
+    \item \textbf{实锤访存带宽受限（Memory Wall）}：
+    数据呈现反直觉现象：虽然核心在闲置，但此时 \texttt{LLC-load-misses}（最后一级缓存未命中率）却极低，从单线程的 \textbf{33.77\%} 骤降至 \textbf{6.29\%}。这说明多核预取非常成功，但 CPU 核心并非在等缓存数据，而是在同时向更底层的物理内存（DRAM）请求新数据时，\textbf{内存总线的带宽（Memory Bandwidth）被彻底打满}，导致核心只能被迫进入 \texttt{iowait} 状态。
+\end{enumerate}
+
+% ====== 要素 5：图片 ======
+\section{可视化分析：性能火焰图}
+\begin{figure}[H]
+    \centering
+    % 这里的 flamegraph.png 必须和你上传的文件名一模一样！
+    \includegraphics[width=0.9\textwidth]{image.png}
+    \caption{\textbf{8线程} OpenMP 性能火焰图 (SumDistance 占据绝对主导)}
+    \label{fig:flame}
+\end{figure}
+图 \ref{fig:flame} 展示了 \texttt{perf record} 抓取并生成的火焰图。横向越宽代表占用 CPU 时间越长。
+
+
+% ====== 引用文献模块 ======
+\begin{thebibliography}{99}
+\bibitem{amdahl1967} Amdahl, G. M. (1967). \textit{Validity of the single processor approach to achieving large scale computing capabilities}. AFIPS.
+\bibitem{openmp} OpenMP Architecture Review Board. (2018). \textit{OpenMP Application Programming Interface Version 5.0}.
+\bibitem{perf} Linux Kernel Organization. \textit{perf: Linux profiling with performance counters}.
+\bibitem{flame} Gregg, B. \textit{The Flame Graph}. Communications of the ACM, 59(6), 48-57.
+\end{thebibliography}
+
+\end{document}
