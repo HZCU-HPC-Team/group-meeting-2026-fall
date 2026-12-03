@@ -1,0 +1,137 @@
+\documentclass[UTF8]{ctexart}%声明文档类型。ctexart＝支持中文的文章，UTF8＝中文编码
+\usepackage{graphicx}%导入"插图"功能，没有它 \includegraphics （插图）不认
+\usepackage{amsmath}%导入"数学公式"功能，没有它 \frac（分数）、\binom（组合数） 报错
+\usepackage{geometry}%导入"页面设置"功能
+\geometry{a4paper,left=2.5cm,right=2.5cm,top=2.5cm,bottom=2.5cm}%具体设页面：A4 纸，上下左右边距各 2.5cm
+
+\title{赛题程序性能优化实验报告}
+\author{林桂均}
+\date{2026年12月1日}
+
+\begin{document}
+\maketitle%标题生成的指令
+
+\section{赛题概述}%\section：一级章节标题
+
+本次赛题要求在服务器上编译并优化一个 pivot 程序：给定平面上的点集，计算某种距离度量并汇总输出。程序本身正确，任务重点不在算法对错，而在于把同一份代码越跑越快，并保证优化前后答案完全一致。整条工作线分三步：先跑通、再测量、后优化。
+
+\section{环境与工具链}
+
+\subsection{编译命令}%二级小标题
+
+在本地用 clang 编译，完整写法如下：
+
+\begin{itemize}%列表开始
+  \item \texttt{clang -Wall hello.c -o hello \&\& ./hello}：\texttt{-Wall} 开全部警告，\texttt{-o} 指定输出名，\texttt{\&\&} 表示前一条成功才执行后一条。%\item：列表里的一项 \texttt{字} ：把字变成等宽字体
+  \item \texttt{./} 表示当前目录下的文件，macOS 出于安全不自动搜索当前目录，必须写。
+  \item 编译四阶段：预处理 $\to$ 编译 $\to$ 汇编 $\to$ 链接。链接把库里现成的机器码拼进来，例如 \texttt{-lm} 去 libm 里找 pow、sqrt。%$\to$ ：一对 $ 包起来表示"进入数学模式"，\to 是箭头符号 →
+\end{itemize}%列表结束
+
+\subsection{测量与分析工具}
+
+\begin{itemize}
+  \item \textbf{perf stat}：整体计数（cycles、instructions、cache-misses、branch-misses），判断程序是计算密集还是访存密集。%\textbf{字}：把字加粗
+  \item \textbf{perf record + perf report}：先采样录像，再回放找耗时占比最高的热点函数。
+  \item \textbf{IPC}（Instructions Per Cycle）：每时钟周期执行的指令数。IPC 高说明 CPU 一直在算；IPC 低且 cache-miss 高说明 CPU 在等数据。
+  \item \textbf{火焰图}：把采样结果折成 SVG，横轴是 CPU 时间占比，纵轴是调用栈，越宽的函数越耗时。
+\end{itemize}
+
+\section{热点定位}
+
+perf 采样显示，SumDistance 一个函数独占约 98\% 的 CPU 时间，其余函数加起来不到 2\%。所以优化火力集中在 SumDistance 上，别的地方改了也没收益。%\%：%
+
+对它做复杂度抽象：先从 500 个点里挑 2 个作为枢纽，共 $C(500,2) = 124750$ 组；每组再对全部点做一次距离计算。总工作量近似为：%$...$：行内公式，夹在文字中间
+
+$$%下一小行：公式部分
+  T \approx \binom{n}{2} \times n^2 \times 2 \times c%\approx：≈ 约等于  \binom{n}{2}：组合数，从 500 个挑 2 个  \times：× 乘号 n^2：上标，^ 后面那截是上标（n 的平方）
+$$%$$...$$：行间公式，独占一行居中
+
+这里 $n$ 是点数，$c$ 是单次距离计算的常数开销。这个式子直接点明了两条优化路：一是砍常数 $c$（编译优化），二是砍组合里的重复计算（对称优化，循环砍半约带来 2 倍加速）。
+
+\section{编译优化效果}
+
+以 \texttt{-O0} 为 1.00 倍基准，同一份 pivot 程序只换编译选项，耗时如下：
+
+\begin{tabular}{|c|c|c|}%\begin{tabular}{|c|c|c|}：表格开始。c＝该列居中，三个 c 就是三列；| 是竖边框
+\hline%画一条横线
+\textbf{编译选项} & \textbf{耗时 (ms)} & \textbf{加速比} \\%&：分隔格子，一行的每一格用它隔开
+\hline
+-O0 & 495279 & 1.00x \\%\\：换行，表格里换到下一行
+\hline
+-O1 & 98480 & 5.03x \\
+\hline
+-O2 & 71800 & 6.90x \\
+\hline
+-O3 & 56389 & 8.78x \\
+\hline
+\end{tabular}%\end{tabular}：表格结束
+
+加速比定义为基准耗时与优化后耗时之比：
+
+$$
+  S = \frac{T_{\text{baseline}}}{T_{\text{optimized}}}%T_{\text{baseline}}：下标，_ 后面是下标；\text{} 让里面的英文按正体显示，不然 \frac 里那串会歪成斜体
+$$
+
+从 \texttt{-O0} 到 \texttt{-O3} 快了 8.78 倍，且没有改一行源码——说明大量性能来自编译器自动做的指令调度、内联与向量化。这提醒我们：调编译选项的成本最低、收益最高，应该最先试。
+
+\section{OpenMP 并行化}
+
+在 \texttt{-O2} 基础上加 OpenMP：用 \texttt{\#pragma omp parallel for} 让循环多线程分工，编译加 \texttt{-fopenmp}，累加用 reduction 汇总。线程数从 1 增到 8：
+
+\begin{tabular}{|c|c|c|c|}
+\hline
+\textbf{线程数} & \textbf{中位数 (ms)} & \textbf{加速比} & \textbf{并行效率} \\
+\hline
+1 & 52181.588 & 1.000x & 100.0\% \\
+\hline
+2 & 29236.166 & 1.773x & 88.6\% \\
+\hline
+4 & 18214.340 & 2.845x & 71.1\% \\
+\hline
+8 & 13127.654 & 3.947x & 49.3\% \\
+\hline
+\end{tabular}
+
+线程数翻到 8，加速比却只有 3.95 倍，远不到线性。用阿姆达尔定律解释：
+
+$$
+  S_{\max} = \frac{1}{s + \dfrac{1-s}{p}}
+$$
+
+其中 $s$ 是不可并行部分占总时间的比例，$p$ 是线程数。由实测三档反解出 $s \approx 14.7\%$，代入 $p=8$ 得到理论上限约 6.82 倍，与实测 3.95 倍的趋势一致——线程越多，串行部分的占比越成为瓶颈。这里的串行部分主要来自 \texttt{Combination()} 里被 critical 包住的插入排序，以及日志和写文件的固定开销。
+
+\section{性能对比图}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\textwidth]{/Users/linguijun/WorkBuddy/2026-11-30-21-05-27/latex-report/speedup.png}
+  \caption{左：不同编译选项的耗时对比；右：OpenMP 线程数与加速比，深色为实测，浅色为阿姆达尔定律预测。}
+\end{figure}
+
+\section{遇到的问题与解决}
+
+\begin{tabular}{|p{3.2cm}|p{5.2cm}|p{5.2cm}|}
+\hline
+\textbf{问题} & \textbf{现象} & \textbf{解决方法} \\
+\hline
+cp 目的地丢失 & 报 cannot stat，服务器没这个文件 & 服务器连不上 GitHub；在 Mac 上下载后 scp 传过去 \\
+\hline
+服务器无 flamegraph & 找不到 stackcollapse 脚本 & 服务器采集 perf 数据，传回 Mac 本地用 FlameGraph 出图 \\
+\hline
+IPC 低、cache-miss 高 & 判断不出是计算还是访存密集 & 用 perf stat 看整体计数，对照两路指标判断 \\
+\hline
+并行加速不线性 & 8 线程只快 3.95 倍 & 用阿姆达尔定律反解串行占比，定位 critical 区 \\
+\hline
+\end{tabular}
+
+\section{小结与收获}
+
+这道题最大的收获，是建立了``先测量、再优化、后验证''的习惯，具体三点：
+
+\begin{enumerate}
+  \item \textbf{口径一致才可比}。每一版都用同样的测量方式（\texttt{Using time}、三次取中位数、\texttt{-O0} 口径），否则数字没有意义。
+  \item \textbf{优化不许改答案}。每次改完代码都要 \texttt{diff result.txt refer.txt} 对拍，结果不一致就不算优化成功，直接回退。
+  \item \textbf{先动编译选项再动代码}。\texttt{-O0} 到 \texttt{-O3} 白拿 8.78 倍，比改代码划算得多；真正的代码级优化要对着火焰图打在热点上。
+\end{enumerate}
+\end{document}
+
