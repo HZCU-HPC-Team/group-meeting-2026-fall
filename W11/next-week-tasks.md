@@ -4,9 +4,13 @@
 - **主讲人**：张国宾
 - **下次组会**：待定
 
+---
+
 ## 一、本次讲了什么
 
-**主题**：HPL、HPCG 跑测经验交流与 ASC 赛题分享
+### 主题
+
+HPL、HPCG 跑测经验交流与 ASC 赛题分享
 
 ### 要点
 
@@ -19,7 +23,12 @@
 
 ### 参考材料
 
-[Netlib HPL 参数说明](https://netlib.org/benchmark/hpl/tuning.html) · [NVIDIA HPCG 参数说明](https://docs.nvidia.com/nvidia-hpc-benchmarks/HPCG_benchmark.html)
+| 材料 | 链接 |
+|---|---|
+| Netlib HPL 参数说明 | <https://netlib.org/benchmark/hpl/tuning.html> |
+| NVIDIA HPCG 参数说明 | <https://docs.nvidia.com/nvidia-hpc-benchmarks/HPCG_benchmark.html> |
+
+---
 
 ## 二、本周要做什么
 
@@ -29,9 +38,27 @@
 - [ ] **上机跑测。** 在 `HPC` 的 RTX 4090 服务器上用 Slurm 跑 HPL 和 HPCG。先留一组基线，再做参数对照。每次尽量只改一个因素，记录为什么这样选、改了以后分数和校验结果有何变化。
 - [ ] **汇总结果。** 提交实际运行的命令、参数、基线和最好成绩、校验结果及日志路径。HPCG 的短测和长跑分别标清。如果某组没跑通，记录原始报错和做过的排查，供下次组会交流。
 
+---
+
 ## 三、提交方式
 
-将记录放到组会仓库的 `W11/<个人缩写>/`，个人缩写沿用 `jy`、`wyt`、`whh`、`wcy`、`lgj`、`cyl`、`cyp`。个人文件用英文命名，例如 `hpl-hpcg-benchmark-20261217.md`。提交前先同步远端，建议在自己的分支提交并发起 Pull Request。
+将记录放到组会仓库的 `W11/<个人缩写>/`，个人缩写沿用 `jy`、`wyt`、`whh`、`wcy`、`lgj`、`cyl`、`cyp`：
+
+| 缩写 | 提交路径 |
+|---|---|
+| `jy` | `W11/jy/` |
+| `wyt` | `W11/wyt/` |
+| `whh` | `W11/whh/` |
+| `wcy` | `W11/wcy/` |
+| `lgj` | `W11/lgj/` |
+| `cyl` | `W11/cyl/` |
+| `cyp` | `W11/cyp/` |
+
+个人文件用英文命名，例如 `hpl-hpcg-benchmark-20261217.md`。
+
+提交前先同步远端，建议在自己的分支提交并发起 Pull Request。
+
+---
 
 ## 四、下次组会
 
