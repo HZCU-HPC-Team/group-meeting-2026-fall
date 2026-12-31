@@ -1,0 +1,651 @@
+% !TEX program = xelatex
+% ============================================================================
+% ASC26 预赛 HPL & HPCG 基准测试与系统调优技术报告（独立赛题中文版）
+% 编译方式：Overleaf 左上角 Menu -> Compiler 选择 XeLaTeX -> Recompile
+% 说明：仅依赖 TeX Live / Overleaf 内置标准宏包与 ctexart 默认中文字体，开箱即编译。
+% ============================================================================
+\documentclass[11pt,a4paper,UTF8]{ctexart}
+
+% -------------------- 页面布局与页眉页脚 --------------------
+\usepackage[left=2.2cm,right=2.2cm,top=2.4cm,bottom=2.4cm]{geometry}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{ascSlate}ASC26 世界大学生超级计算机竞赛技术报告}
+\fancyhead[R]{\small\color{ascSlate}HPL \& HPCG 基准测试与性能调优}
+\fancyfoot[C]{\small\color{ascSlate}第 \thepage\ 页}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0pt}
+\setlength{\headheight}{15pt}
+
+% -------------------- 数学、图表与表格 --------------------
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf,skip=6pt}
+\usepackage{enumitem}
+\setlist[itemize]{itemsep=2pt,topsep=4pt,leftmargin=1.8em}
+\setlist[enumerate]{itemsep=2pt,topsep=4pt,leftmargin=2.0em}
+
+% -------------------- 配色方案（学术深蓝 + 科技青） --------------------
+\usepackage[table]{xcolor}
+\definecolor{ascNavy}{HTML}{1B365D}
+\definecolor{ascBlue}{HTML}{2563EB}
+\definecolor{ascTeal}{HTML}{0F766E}
+\definecolor{ascAmber}{HTML}{B45309}
+\definecolor{ascRed}{HTML}{B91C1C}
+\definecolor{ascSlate}{HTML}{475569}
+\definecolor{ascLightBg}{HTML}{F8FAFC}
+\definecolor{ascTintBlue}{HTML}{EFF6FF}
+\definecolor{ascTintTeal}{HTML}{F0FDFA}
+\definecolor{ascTintAmber}{HTML}{FFFBEB}
+\definecolor{ascBorder}{HTML}{CBD5E1}
+\definecolor{codeBg}{HTML}{F8FAFC}
+\definecolor{codeKw}{HTML}{1D4ED8}
+\definecolor{codeCom}{HTML}{64748B}
+\definecolor{codeStr}{HTML}{0F766E}
+
+% -------------------- 标题样式与超链接 --------------------
+\ctexset{
+  section = {
+    format = \Large\bfseries\color{ascNavy},
+    beforeskip = 16pt plus 4pt minus 2pt,
+    afterskip = 8pt plus 2pt
+  },
+  subsection = {
+    format = \large\bfseries\color{ascTeal},
+    beforeskip = 12pt plus 3pt minus 2pt,
+    afterskip = 5pt plus 1pt
+  },
+  subsubsection = {
+    format = \normalsize\bfseries\color{ascNavy},
+    beforeskip = 8pt plus 2pt,
+    afterskip = 3pt
+  }
+}
+
+\usepackage[
+  colorlinks=true,
+  linkcolor=ascNavy,
+  citecolor=ascTeal,
+  urlcolor=ascBlue,
+  bookmarksnumbered=true
+]{hyperref}
+
+% -------------------- 信息框与代码块 --------------------
+\usepackage[skins,breakable]{tcolorbox}
+\tcbset{
+  ascbox/.style={
+    colback=ascTintBlue,
+    colframe=ascNavy,
+    boxrule=0.6pt,
+    leftrule=3pt,
+    arc=2pt,
+    left=8pt,right=8pt,top=6pt,bottom=6pt,
+    breakable
+  },
+  pitfallbox/.style={
+    colback=ascTintAmber,
+    colframe=ascAmber,
+    boxrule=0.6pt,
+    leftrule=3pt,
+    arc=2pt,
+    left=8pt,right=8pt,top=6pt,bottom=6pt,
+    breakable
+  },
+  highlightbox/.style={
+    colback=ascTintTeal,
+    colframe=ascTeal,
+    boxrule=0.6pt,
+    leftrule=3pt,
+    arc=2pt,
+    left=8pt,right=8pt,top=6pt,bottom=6pt,
+    breakable
+  }
+}
+
+\usepackage{listings}
+\renewcommand{\lstlistingname}{代码清单}
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{codeBg},
+  frame=single,
+  rulecolor=\color{ascBorder},
+  keywordstyle=\color{codeKw}\bfseries,
+  commentstyle=\color{codeCom}\itshape,
+  stringstyle=\color{codeStr},
+  numbers=left,
+  numberstyle=\tiny\color{ascSlate},
+  numbersep=8pt,
+  breaklines=true,
+  breakatwhitespace=true,
+  showstringspaces=false,
+  tabsize=2,
+  xleftmargin=12pt,
+  xrightmargin=4pt,
+  aboveskip=6pt,
+  belowskip=6pt
+}
+
+% -------------------- TikZ 原生矢量图 --------------------
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds}
+
+% -------------------- 表格辅助列类型 --------------------
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\renewcommand{\arraystretch}{1.22}
+
+% ============================================================================
+\begin{document}
+
+% -------------------- 报告封面标题区 --------------------
+\thispagestyle{empty}
+\begin{center}
+  \vspace*{0.6cm}
+  {\color{ascNavy}\rule{\linewidth}{2.2pt}}\\[0.55cm]
+  {\Huge\bfseries\color{ascNavy} ASC26 世界大学生超级计算机竞赛}\\[0.28cm]
+  {\LARGE\bfseries\color{ascTeal} HPL 与 HPCG 基准测试系统调优技术报告}\\[0.35cm]
+  {\large\color{ascSlate} 面向双路 Intel Xeon Gold 6430 与 NVIDIA RTX 4090 异构节点的}\\
+  {\large\color{ascSlate} 微基准归因、NUMA 亲和性优化、源码级剖析与合规验证}\\[0.45cm]
+  {\color{ascNavy}\rule{\linewidth}{1.0pt}}
+\end{center}
+
+\vspace{0.35cm}
+
+\begin{tcolorbox}[ascbox,title={\textbf{报告摘要与核心成果速览}}]
+本报告系统阐述了我们在异构计算节点（双路 Intel Xeon Gold 6430 CPU + NVIDIA GeForce RTX 4090 GPU）上独立完成 HPL 与 HPCG 四项基准测试的全流程性能诊断、数学机理分析、源码级剖析与受控参数调优实践。在无外部预设成绩目标、且共享测试节点存在后台虚拟机持续占用约 4.9 物理核干扰的真实工程约束下，团队以\textbf{硬件理论峰值、有效内存带宽上限与自身初始基线}为客观标尺，建立了“外部负载与全核频率同步采样”的实验纪律，通过 \texttt{dgemm} 微基准定量归因打破了早期的性能天花板误判，实现了 CPU HPL 四级跳、CPU HPCG 双路带宽充分释放，并攻克了 GPU HPL 显存容量边界与 GPU HPCG 宿主线程竞争瓶颈。
+
+最终四项正式成绩全部一次性通过严格残差与 V\&V 合规校验：
+\begin{itemize}
+  \item \textbf{CPU HPL}：\textbf{4.06191 TFLOP/s}（\texttt{PASSED}，耗时 304.53\,s，残差 $4.266\times 10^{-3}$），达到实测全核主频理论峰值（4.436\,T）的 \textbf{91.6\%}，较初始 OpenBLAS 基线（0.884\,T）总提速 \textbf{4.59$\times$}，较自编译 MKL 最优版（2.9029\,T）进一步提升 \textbf{+39.9\%}。
+  \item \textbf{CPU HPCG}：\textbf{74.6966 GFLOP/s}（\texttt{VALID}，总耗时 \textbf{2109.43\,s $\ge$ 1800\,s}，无 \texttt{QuickPath} 警告，有效内存带宽 \textbf{574.332\,GB/s}），较初始开源 $4\times 16$ 基线（7.98\,G）总提速 \textbf{9.36$\times$}，较开源纯 MPI $64\times 1$ 版（49.397\,G）提升 \textbf{+51.2\%}。
+  \item \textbf{GPU HPL}：\textbf{1.212 TFLOP/s}（\texttt{PASSED}，耗时 53.83\,s，残差 $4.67\times 10^{-11}$），显存利用率 96.4\%（23.68 / 24.56\,GB），达到 RTX 4090 双精度理论峰值（1.290\,T）的 \textbf{94.0\%}。
+  \item \textbf{GPU HPCG}：\textbf{175.524 GFLOP/s}（\texttt{VALID}，总耗时 \textbf{1802.25\,s $\ge$ 1800\,s}），消除宿主线程忙等自旋与进程争抢后，由首测 142.832\,G 跃升 \textbf{+22.9\%}，并在 $256^3$ 网格处完成容量与访存效率边界验证。
+\end{itemize}
+\end{tcolorbox}
+
+\vspace{0.25cm}
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{@{}ll@{\hspace{1.4cm}}ll@{}}
+    \toprule
+    \textbf{测试平台} & \texttt{hzcu-hpct}（Ubuntu 22.04 LTS） & \textbf{赛题任务} & HPL 与 HPCG 异构基准测试与调优 \\
+    \textbf{CPU 硬件} & $2\times$ Intel Xeon Gold 6430（64C/128T） & \textbf{GPU 硬件} & $1\times$ NVIDIA GeForce RTX 4090（24\,GB） \\
+    \textbf{数据锁定日期} & 2026 年 12 月 28 日（四项正式日志归档） & \textbf{评估标尺} & 硬件理论峰值 / 实测内存带宽 / 初始基线 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\vspace{0.2cm}
+\tableofcontents
+\clearpage
+
+% ============================================================================
+\section{概述与最终成绩速览}
+\label{sec:overview}
+
+高性能计算（HPC）系统的综合评测依赖一对互补的经典基准程序：
+\begin{itemize}
+  \item \textbf{HPL（High-Performance Linpack）}通过部分主元高斯消元法求解大规模稠密线性方程组 $Ax = b$，其核心计算集中在双精度矩阵乘（\texttt{DGEMM}），算术强度极高，主要刻画系统的\textbf{浮点计算峰值能力（Compute-Bound）}。
+  \item \textbf{HPCG（High Performance Conjugate Gradients）}在三维规则网格上使用带对称高斯--赛德尔（SymGS）多重网格预处理的共轭梯度法（PCG）求解稀疏线性系统，计算访存比极低，主要刻画系统的\textbf{真实内存带宽、缓存层级效率与细粒度通信能力（Memory-Bandwidth-Bound）}。
+\end{itemize}
+
+表~\ref{tab:final_summary} 汇总了本团队在 \texttt{hzcu-hpct} 节点上独立调优锁定的四项最终正式成绩，并以初始基线加速比与硬件物理效率进行客观衡量；图~\ref{fig:overview} 全景展示了四项基准从初始状态到最终锁定的性能跃升。
+
+\begin{table}[H]
+  \centering
+  \caption{四项 HPL 与 HPCG 基准最终正式成绩与物理效率汇总（数据锁定日期：2026-12-28）}
+  \label{tab:final_summary}
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}lcccccY@{}}
+    \toprule
+    \textbf{基准项目} & \textbf{初始基线} & \textbf{中期里程碑} & \textbf{最终正式成绩} & \textbf{总加速比} & \textbf{硬件物理效率} & \textbf{合规校验与关键配置} \\
+    \midrule
+    \textbf{CPU HPL} & 0.884\,T & 2.9029\,T & \textbf{4.06191\,T} & \textbf{4.59$\times$} & \textbf{91.6\%} 实测峰值 & \texttt{PASSED}（304.53\,s，$2\times 32$，$N\!=\!122880$） \\
+    \textbf{CPU HPCG} & 7.98\,G & 49.397\,G & \textbf{74.6966\,G} & \textbf{9.36$\times$} & \textbf{574.3\,GB/s} 带宽 & \texttt{VALID}（2109.43\,s，$4\times 16$，$352^3$） \\
+    \textbf{GPU HPL} & --- & 1.212\,T & \textbf{1.212\,T} & 显存封顶 & \textbf{94.0\%} FP64 峰值 & \texttt{PASSED}（53.83\,s，$N\!=\!46080, NB\!=\!1024$） \\
+    \textbf{GPU HPCG} & 142.832\,G$^*$ & --- & \textbf{175.524\,G} & \textbf{+22.9\%} & $256^3$ 带宽最优 & \texttt{VALID}（1802.25\,s，$256^3$，\texttt{PASSIVE}） \\
+    \bottomrule
+  \end{tabularx}
+  \vspace{2pt}
+  \raggedright\scriptsize $^*$ 注：GPU HPCG 初始成绩 142.832\,G 测于宿主 CPU 并发争抢阶段；配置 \texttt{OMP\_WAIT\_POLICY=PASSIVE} 并独立静默运行后稳定锁定 175.524\,G。
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.98\linewidth]{fig2_four_benchmarks_overview.png}
+  \caption{四项基准测试优化成果全景对比：（a）HPL 实测算力与硬件理论峰值效率（CPU 91.6\%、GPU 94.0\%）；（b）HPCG 稀疏求解从初始基线到双路/单卡带宽释放的性能跃升。}
+  \label{fig:overview}
+\end{figure}
+
+% ============================================================================
+\section{硬件架构、软件环境与共享节点测量纪律}
+\label{sec:env}
+
+\subsection{异构节点拓扑与软件栈溯源}
+
+在无外部参考分数的独立调优场景中，想要判断当前成绩是否接近机器极限，必须首先精确建模物理硬件拓扑（NUMA 节点、UPI 跨路互联、缓存层级、PCIe 总线）并锁定可复现软件栈。图~\ref{fig:topology} 绘制了 \texttt{hzcu-hpct} 节点的完整物理拓扑及最终采用的进程/线程亲和性绑定布局，表~\ref{tab:hw_sw} 列出了全部经实机核验的硬件规格与软件版本。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.98\linewidth]{fig1_hardware_numa_topology.png}
+  \caption{异构计算节点（\texttt{hzcu-hpct}）双路 NUMA 拓扑、UPI 互联、RTX 4090 GPU 及最终 HPL/HPCG 物理核绑定布局。}
+  \label{fig:topology}
+\end{figure}
+
+\begin{table}[H]
+  \centering
+  \caption{实验平台硬件规格与软件版本溯源表}
+  \label{tab:hw_sw}
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}llY@{}}
+    \toprule
+    \textbf{层级} & \textbf{组件名称} & \textbf{实测规格 / 版本号 / 关键说明} \\
+    \midrule
+    \multirow{4}{*}{\textbf{硬件平台}}
+      & CPU 处理器 & $2\times$ Intel Xeon Gold 6430（Sapphire Rapids，32C/64T 每路，共 64 物理核 / 128 逻辑核，支持 AVX-512，2 个 512-bit FMA 单元/核） \\
+      & 内存与 NUMA & 503\,GB DDR5 内存，2 个 NUMA 节点（Node 0 物理核 \texttt{0--31}，Node 1 物理核 \texttt{32--63}，超线程号 \texttt{64--127}） \\
+      & GPU 加速器 & $1\times$ NVIDIA GeForce RTX 4090（Ada Lovelace，16384 CUDA 核，24564\,MiB GDDR6X，标称显存带宽 1008\,GB/s） \\
+      & 共享节点负载 & 宿主机常驻一台 Windows 虚拟机（\texttt{qemu-system-x86}），正式测试期间持续占用约 4.9 物理核 \\
+    \midrule
+    \multirow{5}{*}{\textbf{软件栈}}
+      & 操作系统与驱动 & Ubuntu 22.04 LTS；NVIDIA Driver \texttt{580.178.04}，CUDA \texttt{13.0} \\
+      & 开源基线工具链 & GCC + OpenBLAS \texttt{0.3.20}；系统 OpenMPI（\texttt{/usr/bin/mpirun}）；开源 HPL 2.3 与 HPCG 3.1 \\
+      & Intel oneAPI 套件 & Intel oneAPI \texttt{2025.0}（oneMKL \texttt{2025.0}、Intel MPI \texttt{2021.14}、\texttt{icx}/\texttt{ifx} 编译器） \\
+      & Intel 优化二进制 & MP LINPACK（\texttt{xhpl\_intel64\_dynamic} + \texttt{runme\_intel64\_prv}）；Intel HPCG（\texttt{xhpcg\_avx512}） \\
+      & NVIDIA 基准容器 & NVIDIA HPC Benchmarks OpenMPI \texttt{cuda13}（\texttt{hpl.sh}、\texttt{hpcg.sh}） \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{CPU 与 GPU 双精度理论峰值推导}
+
+为量化优化成果距硬件物理极限的距离，分别从微架构指令发射宽度出发推导 CPU 与 GPU 的 FP64（双精度）理论峰值：
+\begin{enumerate}
+  \item \textbf{双路 Xeon Gold 6430（CPU）}：每物理核配备 2 个 512-bit AVX-512 融合乘加（FMA）单元。单条 512-bit 向量寄存器可容纳 $512 / 64 = 8$ 个双精度浮点数，每次 FMA 执行 2 次浮点运算（1 次乘 + 1 次加），故每周期每核峰值为 $2 \times 8 \times 2 = 32\text{ FLOP/cycle}$。在实测全核 AVX-512 持续运行频率 $f$ 下：
+  \begin{equation}
+    R_{\text{peak}}^{\text{CPU}}(f) = N_{\text{cores}} \times f \times 32\;\text{FLOP/cycle}
+    \label{eq:cpu_peak}
+  \end{equation}
+  正式 CPU HPL 测试期间，高频采样的全核平均频率为 $f = 2.166\text{ GHz}$，代入式~\eqref{eq:cpu_peak} 得实测主频理论峰值为 $64 \times 2.166 \times 32 = \mathbf{4.436\text{ TFLOP/s}}$。扣除后台虚拟机约 4.9 核的持续资源抢占后，可用算力窗口已接近极限，最终 4.06191\,TFLOP/s 实现了全机 \textbf{91.6\%} 的实测主频峰值效率。
+  \item \textbf{NVIDIA RTX 4090（GPU）}：Ada Lovelace 消费级架构将 FP64 吞吐设计为 FP32 的 $1/64$（约 $82.58 / 64 \approx \mathbf{1.290\text{ TFLOP/s}}$）。最终 GPU HPL 成绩 1.212\,TFLOP/s 达到了 \textbf{94.0\%} 的芯片 FP64 理论峰值，证明计算管线已充分饱和。
+\end{enumerate}
+
+\subsection{共享节点的受控测量纪律}
+
+由于 \texttt{hzcu-hpct} 为共享节点，后台虚拟机 \texttt{qemu-system-x86} 会动态占用 CPU 周期并引发频率波动，直接对比不同时间点的裸跑分数极易产生伪结论。为此，本团队制定了三条严格测量纪律：
+\begin{enumerate}
+  \item \textbf{同步采集环境指纹}：每次测试同步记录外部非测试进程 CPU 占用率（\texttt{ext\_cpu}，以逻辑核百分比计，如 \texttt{494.4\%} 表示约 4.94 核）及全核平均频率（\texttt{avg\_mhz}，从 \texttt{/proc/cpuinfo} 每 2--5\,s 周期采样）。
+  \item \textbf{短时筛选与正式成绩严格隔离}：所有参数消融均在固定问题规模（CPU HPL 固定 $N=49152$、CPU HPCG 固定 \texttt{rt=20s}）及同一外部负载窗口（\texttt{ext\_cpu} $\approx 490\%$--$497\%$）内完成；最终成绩一律使用满规模/满时长（HPCG $\ge 1800\text{ s}$）正式跑分锁定。
+  \item \textbf{复现与零残留校验}：优胜参数必须执行第二次独立复测以排除偶然波动；每次实验结束后确认无残留进程与异常内存占用。
+\end{enumerate}
+
+% ============================================================================
+\section{CPU HPL 基准测试：原理、微基准归因与四级跳调优}
+\label{sec:cpu_hpl}
+
+\subsection{分块 LU 分解数学机理与 2D 块循环流水线}
+
+HPL 求解 $n$ 阶稠密线性方程组 $Ax = b$ 时，将增广矩阵 $[A \mid b]$ 按块大小 $NB$ 划分为二维网格，并以\textbf{二维块循环（2D Block-Cyclic）}方式映射到 $P \times Q$ 进程网格上。在第 $k$ 轮迭代中，剩余右下角拖尾子矩阵（Trailing Matrix）按如下分块结构进行原地更新：
+\begin{equation}
+  \begin{bmatrix} A_{11} & A_{12} \\ A_{21} & A_{22} \end{bmatrix}
+  =
+  \begin{bmatrix} L_{11} & 0 \\ L_{21} & I \end{bmatrix}
+  \begin{bmatrix} U_{11} & U_{12} \\ 0 & A'_{22} \end{bmatrix}
+  \label{eq:block_lu}
+\end{equation}
+其中包含三个紧密耦合的阶段：
+\begin{enumerate}
+  \item \textbf{面板分解（Panel Factorization, \texttt{PFACT}/\texttt{RFACT}）}：仅由当前面板所在进程列完成 $A_{11}=L_{11}U_{11}$ 与 $L_{21}=A_{21}U_{11}^{-1}$，伴随部分主元选择与行交换。该阶段访存密集、通信频繁，属于串行关键路径。
+  \item \textbf{面板广播与行交换（\texttt{BCAST} / \texttt{SWAP}）}：将分解得到的下三角面板 $[L_{11}; L_{21}]$ 沿进程行广播，并在全行执行对应的主元行交换，通过三角求解更新上块行 $U_{12}=L_{11}^{-1}A_{12}$（\texttt{DTRSM}）。
+  \item \textbf{舒尔补更新（Schur Complement Update, \texttt{DGEMM}）}：全体进程并行执行大规模稠密矩阵乘：
+  \begin{equation}
+    A'_{22} \leftarrow A_{22} - L_{21} U_{12}
+    \label{eq:schur}
+  \end{equation}
+  该步贡献了全过程超过 95\% 的浮点计算量，且可借助\textbf{前瞻深度（\texttt{DEPTH}）}实现计算与通信的重叠隐藏（见图~\ref{fig:hpl_pipeline}）。
+\end{enumerate}
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+    font=\small,
+    box/.style={draw=ascNavy, rounded corners=3pt, minimum height=1.15cm, text width=2.95cm, align=center, line width=0.8pt},
+    arr/.style={-{Stealth[length=2.4mm]}, thick, color=ascNavy}
+  ]
+    \node[box, fill=ascTintBlue] (p1) {\textbf{1. 面板分解}\\[-1pt]\scriptsize\color{ascSlate}当前列：$A_{11}\!=\!L_{11}U_{11}$\\[-2pt]\scriptsize\texttt{PFACT=2, RFACT=1}};
+    \node[box, fill=ascTintAmber, right=0.55cm of p1] (p2) {\textbf{2. 广播与行交换}\\[-1pt]\scriptsize\color{ascSlate}横向发 $L$ / 纵向换 $U$\\[-2pt]\scriptsize\texttt{BCAST=1, SWAP=2}};
+    \node[box, fill=ascTintTeal, right=0.55cm of p2] (p3) {\textbf{3. 舒尔补 DGEMM}\\[-1pt]\scriptsize\color{ascSlate}$A'_{22}\!\leftarrow\!A_{22}\!-\!L_{21}U_{12}$\\[-2pt]\scriptsize 全 64 核 AVX-512 满载};
+    \node[box, fill=ascLightBg, draw=ascTeal, right=0.55cm of p3, text width=2.65cm] (p4) {\textbf{4. 回代求解与校验}\\[-1pt]\scriptsize\color{ascSlate}$Ly=b,\; Ux=y$\\[-2pt]\scriptsize 残差 $< 16.0$};
+
+    \draw[arr] (p1) -- (p2);
+    \draw[arr] (p2) -- (p3);
+    \draw[arr] (p3) -- (p4);
+
+    % Lookahead feedback arrow
+    \draw[-{Stealth[length=2.4mm]}, thick, dashed, color=ascBlue]
+      (p3.south) -- ++(0,-0.55) -| node[pos=0.25, below, font=\scriptsize\color{ascBlue}] {\textbf{前瞻流水线（DEPTH=2）}：提前分解下一轮面板并与本轮大 DGEMM 重叠隐藏通信延迟} (p1.south);
+  \end{tikzpicture}
+  \caption{HPL 分块 LU 分解迭代流水线与前瞻重叠（Lookahead）机制示意图。}
+  \label{fig:hpl_pipeline}
+\end{figure}
+
+\subsection{为什么 \texorpdfstring{$P \times Q = 2 \times 1$}{P x Q = 2 x 1} 远胜 \texorpdfstring{$1 \times 2$}{1 x 2}？——双路 UPI 物理机理辨析}
+
+在双路 CPU 采用 $2\text{ ranks} \times 32\text{ threads}$（每颗物理 CPU 驻留 1 个 MPI 进程）的布局下，进程网格仅存在 $P \times Q = 2 \times 1$ 与 $1 \times 2$ 两种选择。实测相同条件（$N=49152, NB=384, \texttt{ext\_cpu}=3.65\text{ cores}$）下，\textbf{$2\times 1$ 跑出 3.8428\,TFLOP/s（20.60\,s），而 $1\times 2$ 仅 3.0398\,TFLOP/s（26.04\,s），$2\times 1$ 领先幅度高达 +26.4\%}。其底层物理机理如下：
+\begin{itemize}
+  \item \textbf{面板阶段并行度（$1\times 2$ 致命短板）}：HPL 的面板是按“整列”划分的。在 $1\times 2$ 网格中，整条当前列全部落在单颗 CPU（如 Socket 0）上，另一颗 CPU（Socket 1 的 32 核）在面板分解期间完全空闲等待，且每轮结束后必须将整条瘦长面板 $L_{21}$ 跨 UPI 总线横向广播给对侧 CPU。
+  \item \textbf{负载均衡与通信形态（$2\times 1$ 压倒性优势）}：在 $2\times 1$ 网格中，面板的奇数行块归 Socket 0、偶数行块归 Socket 1，两颗 CPU 的 64 个物理核同时参与面板分解，彻底消除了半数核空转；又因 $Q=1$，行内无需跨进程广播面板 $L$（\texttt{BCAST} 跨节点流量降为零），仅在主元行交换与广播顶部窄行块 $U_{12}$（高仅 $NB=384$ 行）时产生少量跨 UPI 通信，且这部分小通信可被 \texttt{DEPTH=2} 的前瞻流水线高效掩盖。
+\end{itemize}
+
+\subsection{从报错排雷到微基准归因：推翻早期上限误判}
+
+在独立探索初期，团队从开源软件栈起步，连续定位并解决了两类底层环境缺陷：
+\begin{enumerate}
+  \item \textbf{OpenBLAS 0.3.20 在 Sapphire Rapids 上的 AVX-512 \texttt{NaN} 缺陷}：默认运行开源 HPL + OpenBLAS 0.3.20 直接产生 \texttt{NaN} 残差；通过指定 \texttt{OPENBLAS\_CORETYPE=SkylakeX} 规避微架构识别缺陷后，首次跑通 \texttt{PASSED}，初始性能为 \textbf{884.05\,GFLOP/s}（$2\times 32, N=49152$）。
+  \item \textbf{MKL GNU 线程运行时导致线程无法展开}：自编译 HPL 链接 \texttt{mkl\_gnu\_thread}（\texttt{libgomp}）时仅得 691.7\,G；检查 \texttt{/proc/PID/status} 发现每进程线程数 \texttt{NLWP=7} 未能展开至 32 线程。切换为 \texttt{mkl\_intel\_thread + libiomp5} 后，性能跃升至 \textbf{1.4129\,T}（$2\times 32$）$\rightarrow$ \textbf{1.8153\,T}（$4\times 16, P\!=\!4\times 1$）$\rightarrow$ \textbf{2.9029\,T}（$4\times 16, P\!=\!1\times 4, N\!=\!172032$，绑定 \texttt{numactl --membind}）。
+\end{enumerate}
+
+在突破 1.8\,T 阶段时，由于没有任何外部成绩可供比对，曾一度出现“该平台实测极限约 1.8--1.9\,T，已达 95\% 上限”的误判。团队并未止步于经验猜测，而是编写独立的 \texttt{dgemm} 微基准（\texttt{bench\_uni.c}，分 \texttt{probe1/2/3} 三组）直接测量硬件原生矩阵乘天花板：
+\begin{itemize}
+  \item 单物理核纯 \texttt{dgemm} 中位数达到 \textbf{63.5\,GFLOP/s}（单核理论峰值的 94.5\%）；
+  \item 64 物理核独立满载之和达到 \textbf{4.0124\,TFLOP/s}，MKL $2\times 32$ 进程纯 \texttt{dgemm} 达到 \textbf{3.6277\,TFLOP/s}；
+  \item 同时揭示了关键口径陷阱：64 进程同步测试中“各核瞬时速率之和（3.31--3.44\,T）”与“全局墙钟吞吐（2.75--2.82\,T）”相差 18\%--20\%。这一量化证据彻底推翻了 1.8--1.9\,T 的假上限，证实瓶颈源于自编译开源 HPL 2.3 的通信调度与内存管理，硬件本身仍存在超过 1\,TFLOP/s 的巨大挖掘空间。
+\end{itemize}
+
+\subsection{Intel 优化 MP LINPACK 切换、受控消融与内存排坑}
+
+基于微基准归因结论，团队切换至 Intel oneAPI 2025.0 针对 AVX-512 深度优化的 MP LINPACK（\texttt{xhpl\_intel64\_dynamic} + Intel MPI 2021.14）。切换过程中精准排查了两项隐蔽陷阱：
+
+\begin{tcolorbox}[pitfallbox,title={\textbf{工程排坑记录 1：裸启陷阱与 Linux 透明大页（THP）整理风暴}}]
+\begin{enumerate}
+  \item \textbf{直接调用二进制掉速至 60\,G}：裸启 \texttt{xhpl\_intel64\_dynamic} 缺乏节点核掩码注入，性能暴跌至约 60\,GFLOP/s。改用官方封装器 \texttt{runme\_intel64\_prv} 并在其中显式传递每 rank 的 \texttt{HPL\_HOST\_NODE=0-0 / 1-1}、\texttt{I\_MPI\_PIN\_DOMAIN=numa} 与 \texttt{KMP\_AFFINITY=granularity=fine,compact,1,0} 后，性能瞬间跃升至 \textbf{3.84\,T} 区间。
+  \item \textbf{$N=147456$ 触发 Linux THP 内存整理风暴}：尝试将矩阵推至 $N=147456$（每 Socket 需求约 87\,GB）时，因 NUMA Node 1 直接空闲内存仅 73.8\,GB，内核触发剧烈的透明大页碎片整理与跨核 TLB 击落——\texttt{vmstat} 捕获到中断率飙升至 \textbf{1,549,973 次/秒}，CPU 系统态 \texttt{sy=8\%}、空闲态 \texttt{id=88\%}，进程近乎停滞。果断中止并回调至安全甜点 $N=122880$（每 Socket 约 60.4\,GB $<$ 73.8\,GB 直接可用内存），既保持高计算访存比又彻底避免页表抖动。
+\end{enumerate}
+\end{tcolorbox}
+
+在确定 \texttt{runme\_intel64\_prv} 架构后，我们在同一外部负载窗口（\texttt{ext\_cpu} $\approx 4.92$ 核）下，以 $N=49152$ 为受控基准开展了 8 组单变量消融实验（见表~\ref{tab:hpl_ablation}），随后将优胜组合放大至 $N=98304$ 与 $N=122880$ 锁定正式成绩。全阶段演进曲线与消融对比见图~\ref{fig:hpl_evo}。
+
+\begin{table}[H]
+  \centering
+  \caption{CPU HPL 受控参数消融（$N=49152, 2\times 32, P\!=\!2\times 1$）与大矩阵正式定型表}
+  \label{tab:hpl_ablation}
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}lccccccY@{}}
+    \toprule
+    \textbf{编号} & \textbf{规模 $N$} & \textbf{分块 $NB$} & \textbf{PFACT} & \textbf{DEPTH} & \textbf{BCAST} & \textbf{性能（TFLOP/s）} & \textbf{耗时 / 频率 / 结论} \\
+    \midrule
+    \texttt{cmp1} & 49152 & 384 & 2 (Right) & 1 & 1 (1rM) & 3.8428 & 20.60\,s（$2\times 1$ vs $1\times 2$ 的 3.0398\,T，\textbf{+26.4\%}） \\
+    \midrule
+    \texttt{sw1} & 49152 & 384 & 2 (Right) & 1 & 1 (1rM) & 3.6803 & 21.51\,s / 2148\,MHz（同窗基线，\texttt{ext\_cpu}=4.92） \\
+    \texttt{sw2} & 49152 & 512 & 2 (Right) & 1 & 1 (1rM) & 3.5160 & 22.52\,s / 2128\,MHz（$NB$ 过大导致 L2 溢出，$-4.5\%$） \\
+    \texttt{sw3} & 49152 & 384 & 0 (Left)  & 1 & 1 (1rM) & 3.7327 & 21.21\,s / 2161\,MHz（Depth=1 下 Left 略优，+1.4\%） \\
+    \rowcolor{ascTintBlue}
+    \texttt{sw4} & 49152 & 384 & 2 (Right) & 2 & 1 (1rM) & \textbf{3.7918} & \textbf{20.88\,s / 2170\,MHz（冠军配置，+3.0\%）} \\
+    \texttt{sw5} & 49152 & 384 & 0 (Left)  & 2 & 1 (1rM) & 3.6766 & 21.53\,s（Depth=2 与 Left 组合反降） \\
+    \texttt{sw6} & 49152 & 256 & 0 (Left)  & 2 & 1 (1rM) & 3.6865 & 21.48\,s（$NB=256$ 未优于 384） \\
+    \texttt{sw7} & 49152 & 384 & 0 (Left)  & 2 & 2 (2rg) & 3.7475 & 21.13\,s（$Q=1$ 时 BCAST 差异微小） \\
+    \texttt{sw8} & 49152 & 384 & 2 (Right) & 2 & 1 (1rM) & \textbf{3.7775} & 20.96\,s / 2168\,MHz（\texttt{sw4} 独立复现验证） \\
+    \midrule
+    \texttt{fm1} & 98304 & 384 & 2 (Right) & 2 & 1 (1rM) & 3.99631 & 158.48\,s / 2170\,MHz / 残差 $3.816\times 10^{-3}$（90.1\% 峰值） \\
+    \texttt{fm\_fail} & 147456 & 384 & 2 (Right) & 2 & 1 (1rM) & 中止 & 触发 THP 内存整理风暴（155 万次中断/秒） \\
+    \rowcolor{ascTintTeal}
+    \texttt{fm2} & \textbf{122880} & \textbf{384} & \textbf{2 (Right)} & \textbf{2} & \textbf{1 (1rM)} & \textbf{4.06191} & \textbf{304.53\,s / 2166\,MHz / 残差 $4.266\times 10^{-3}$（91.6\% 峰值）} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.98\linewidth]{fig3_cpu_hpl_evolution_and_ablation.png}
+  \caption{CPU HPL 调优全景：（a）四级跳演进历程（0.884\,T $\rightarrow$ 4.062\,T，总提速 4.59$\times$）与 2.166\,GHz 理论峰值对比；（b）同一外部负载窗口下的 $N=49152$ 单变量受控参数消融结果。}
+  \label{fig:hpl_evo}
+\end{figure}
+
+最终锁定的 \texttt{HPL.dat} 核心参数与启动环境配置如下（代码清单~\ref{lst:hpl_cfg}）：
+
+\begin{lstlisting}[language=bash,caption={CPU HPL 最终冠军配置（HPL.dat 关键参数与 Intel MPI 启动命令）},label={lst:hpl_cfg}]
+# --- Key parameters in HPL.dat (formal_N122880.out -> 4.06191 TFLOP/s PASSED) ---
+# N = 122880, NB = 384, PMAP = 0 (Row-major), P x Q = 2 x 1
+# PFACT = 2 (Right), NBMIN = 4, NDIV = 2, RFACT = 1 (Crout)
+# BCAST = 1 (1ringM), DEPTH = 2, SWAP = 2 (Mix, threshold = 64), ALIGN = 8
+
+source /opt/intel/oneapi/setvars.sh --force
+export I_MPI_PIN_DOMAIN=numa
+export KMP_AFFINITY="granularity=fine,compact,1,0"
+export OMP_NUM_THREADS=32
+export MKL_NUM_THREADS=32
+
+# Launch via Intel runme_intel64_prv with explicit per-rank NUMA node mask:
+# Rank 0 -> HPL_HOST_NODE=0-0 (Socket 0), Rank 1 -> HPL_HOST_NODE=1-1 (Socket 1)
+mpiexec.hydra -n 2 -ppn 2 ./runme_intel64_prv
+\end{lstlisting}
+
+% ============================================================================
+\section{CPU HPCG 基准测试：源码级分析、8 色并行与双路带宽释放}
+\label{sec:cpu_hpcg}
+
+\subsection{HPCG 算法特征与开源 3.1 源码级瓶颈剖析}
+
+HPCG 在三维规则网格 $(n_x \times n_y \times n_z)$ 上求解 27 点差分模板对应的稀疏对称正定系统，采用带 4 层几何多重网格（MG）与前后向对称高斯--赛德尔平滑（SymGS）预处理的共轭梯度法（PCG）。其每执行 1 次双精度浮点运算平均需搬运 6--8 字节内存数据，属于极端的\textbf{内存带宽受限型（Memory-Bound）}负载。
+
+在项目初期，直接使用开源 HPCG 3.1 以 $4\times 16$（$376^3$）运行时，成绩低至 \textbf{7.98\,GFLOP/s}。我们并未盲目调参，而是直接深入开源仓库源码进行逐文件剖析，定位到两条硬核根因：
+\begin{enumerate}
+  \item \textbf{5 处官方优化桩函数（Stub）全部直接回退到参考实现}：\texttt{ComputeSPMV.cpp}、\texttt{ComputeSYMGS.cpp}、\texttt{ComputeMG.cpp}、\texttt{ComputeWAXPBY.cpp} 与 \texttt{ComputeDotProduct.cpp} 内部均为零优化空壳，无条件调用 \texttt{\_ref} 串行版本。
+  \item \textbf{核心耗时内核完全缺乏 OpenMP 并行指令}：\texttt{ComputeSYMGS\_ref.cpp}（占总耗时约 75\% 以上）与 \texttt{ComputeMG\_ref.cpp} 中不存在任何 \texttt{\#pragma omp} 编译指示——在 $4\times 16$ 布局下，每进程申请的 16 个 OpenMP 线程实际有 \textbf{15 个核在核心平滑循环中全程空转}！
+\end{enumerate}
+
+\subsection{从自写 8 色并行 SYMGS 到 Intel AVX-512 引擎}
+
+由于 SymGS 存在天然的数据依赖（更新网格点 $(i,j,k)$ 需读取其 26 个邻点最新值），无法直接对外层循环加 \texttt{\#pragma omp parallel for}。为验证源码级并行化潜力，我们针对 27 点三维模板构造了无数据竞争的 \textbf{8 色（红黑推广）分色方案}：按坐标奇偶性 $c = (i \& 1) + 2(j \& 1) + 4(k \& 1) \in \{0,\dots,7\}$ 将所有网格点划分为 8 个互不相邻的独立集合，同一颜色内部所有点均可安全并行更新（见代码清单~\ref{lst:symgs_8color}）。
+
+\begin{lstlisting}[language=C++,caption={自研 8 色并行 SymGS 核心调度逻辑（用于验证 27 点模板多线程并行潜力）},label={lst:symgs_8color}]
+// 8-color decomposition for 27-point 3D stencil: points sharing the same
+// parity triple (ix&1, iy&1, iz&1) have no mutual neighbor dependencies.
+// Forward sweep: colors 0 -> 7; Backward sweep: colors 7 -> 0 (preserves symmetry)
+for (int dir = 0; dir < 2; ++dir) {
+  for (int step = 0; step < 8; ++step) {
+    int color = (dir == 0) ? step : (7 - step);
+    const auto &rows = color_buckets[color];
+    #pragma omp parallel for schedule(static)
+    for (local_int_t idx = 0; idx < (local_int_t)rows.size(); ++idx) {
+      local_int_t i = rows[idx];
+      double sum = rv[i];
+      const double *curVals = A.matrixValues[i];
+      const local_int_t *curInds = A.mtxIndL[i];
+      for (int j = 0; j < A.nonzerosInRow[i]; ++j)
+        sum -= curVals[j] * xv[curInds[j]];
+      sum += A.matrixDiagonal[i][0] * xv[i];
+      xv[i] = sum / A.matrixDiagonal[i][0];
+    }
+  }
+}
+\end{lstlisting}
+
+在 $4\times 16$ 配置下，自研 8 色并行 SYMGS 一次性通过全部 4 项 V\&V 数学校验，性能从 \textbf{7.98\,G 跃升至 26.50\,G（$3.3\times$ 加速）}；若改用纯 MPI $64\times 1$（$160^3$）绕过 OpenMP 缺失，1865.6\,s 正式跑分达到 \textbf{49.397\,G}。但受限于通用 CSR 稀疏存储与标量代码生成，实测内存带宽利用率仍远低于双路 16 通道 DDR5 的物理极限。
+
+随后，我们切换至 Intel oneAPI 2025.0 针对 Sapphire Rapids 深度向量化与多色重排的官方优化二进制 \texttt{xhpcg\_avx512}，并接连攻克了两项极具迷惑性的工程陷阱：
+
+\begin{tcolorbox}[pitfallbox,title={\textbf{工程排坑记录 2：单路超线程误绑与 \texttt{--rt=1810} 合规失效}}]
+\begin{enumerate}
+  \item \textbf{单路误绑导致带宽腰斩（37.98\,G / 302.8\,GB/s）}：首次运行 \texttt{xhpcg\_avx512}（$4\times 16, 256^3$）仅得 37.9839\,G，总带宽仅 302.8\,GB/s——恰为双路 DDR5 有效带宽的一半！通过实时读取 \texttt{/proc/PID/status} 的 \texttt{Cpus\_allowed\_list}，抓到真相：Intel MPI 默认将全部 4 个进程绑定在逻辑核 \texttt{0, 8, 16, 24}，全部挤在 \textbf{Socket 0 单路}（含超线程），Socket 1 的 32 核与 8 条内存通道彻底闲置。解决方法：关闭 MPI 自动绑定（\texttt{I\_MPI\_PIN=0}），编写轻量包装脚本 \texttt{rank\_wrap.sh}，利用 \texttt{taskset} 显式将 4 个 rank 精确隔离到物理核 \texttt{0--15, 16--31, 32--47, 48--63}，并用 \texttt{numactl --membind=0/1} 严格锁定本地内存分配。修复后同一问题规模性能瞬间从 \textbf{37.98\,G 翻倍至 71.58\,G}，带宽从 \textbf{302.8\,GB/s 飙升至 572.3\,GB/s（1.89$\times$ 释放）}！
+  \item \textbf{\texttt{--rt=1810} 参数被静默忽略导致 \texttt{QuickPath} 合规陷阱}：开源 HPCG 支持命令行参数 \texttt{--rt=1810}，但 Intel \texttt{xhpcg\_avx512} 会静默忽略该参数，按默认约 42.83\,s 跑出 75.0655\,G 并在报告末尾附加 \texttt{QuickPath} 违规警告（正式评测将被判无效）。经排查参数解析接口，必须同时在 \texttt{hpcg.dat} 第四行写入 \texttt{1810} 且在命令行显式传递 \texttt{-n352 -t1810}，方可触发合法的 1800\,s+ 完整长跑。
+\end{enumerate}
+\end{tcolorbox}
+
+\subsection{双路受控筛选与 \texorpdfstring{2109.43\,s}{2109.43 s} 正式成绩剖析}
+
+解决单路误绑后，我们在同一外部负载窗口（\texttt{ext\_cpu} $= 490\%$--$497\%$，\texttt{rt=20s}）下对 5 组“进程/线程配比 $\times$ 局部网格尺寸”开展受控筛选（表~\ref{tab:hpcg_sweep}），图~\ref{fig:hpcg_evo} 展示了全阶段演进与双路带宽翻倍跃升。
+
+\begin{table}[H]
+  \centering
+  \caption{CPU HPCG 双路显式绑核受控筛选（\texttt{rt=20s}）与 2109.43\,s 正式定型表}
+  \label{tab:hpcg_sweep}
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}lccccccY@{}}
+    \toprule
+    \textbf{编号} & \textbf{并行布局} & \textbf{局部网格} & \textbf{总内存} & \textbf{有效带宽} & \textbf{HPCG 得分} & \textbf{时长 / 状态} & \textbf{关键观察} \\
+    \midrule
+    \texttt{bad\_pin} & $4\times 16$（误绑） & $256^3$ & 48.0\,GB & 302.8\,GB/s & 37.9839\,G & 20\,s / 诊断 & 4 进程全挤在 Socket 0，带宽仅一半 \\
+    \midrule
+    \texttt{d1} & $4\times 16$ & $256^3$ & 48.0\,GB & 572.3\,GB/s & 71.5803\,G & 20\,s / 筛选 & 显式双路绑核，带宽立翻近 2 倍 \\
+    \texttt{d2} & $2\times 32$ & $320^3$ & 46.8\,GB & 566.5\,GB/s & 71.5417\,G & 20\,s / 筛选 & 单进程跨 32 核同步开销略高 \\
+    \texttt{d3} & $8\times 8$  & $256^3$ & 96.0\,GB & 570.6\,GB/s & 73.0353\,G & 20\,s / 筛选 & 内存占比翻倍，通信占比下降 \\
+    \texttt{d4} & $4\times 16$ & $320^3$ & 93.7\,GB & 573.9\,GB/s & 73.2055\,G & 20\,s / 筛选 & $4\times 16$ 大网格优于 $8\times 8$ \\
+    \rowcolor{ascTintBlue}
+    \texttt{d5} & $4\times 16$ & $352^3$ & 124.7\,GB & 575.7\,GB/s & \textbf{74.8657\,G} & 20\,s / 筛选 & 充分摊薄全局规约，筛选第一 \\
+    \midrule
+    \texttt{qp\_trap} & $4\times 16$ & $352^3$ & 124.7\,GB & 577.4\,GB/s & 75.0655\,G & 42.83\,s / \textbf{QuickPath} & \texttt{--rt=1810} 失效，不可提交 \\
+    \rowcolor{ascTintTeal}
+    \textbf{formal} & $\mathbf{4\times 16}$ & $\mathbf{352^3}$ & \textbf{124.705\,GB} & \textbf{574.332\,GB/s} & \textbf{74.6966\,G} & \textbf{2109.43\,s / VALID} & \textbf{49 组 2450 迭代，总提速 9.36$\times$} \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.98\linewidth]{fig4_cpu_hpcg_bandwidth_and_sweep.png}
+  \caption{CPU HPCG 调优全景：（a）从 7.98\,G 到 74.70\,G 的五级跨越与双路显式绑核带来的内存带宽翻倍效应；（b）双路 5 组受控筛选及 2109.43\,s 正式长跑验证。}
+  \label{fig:hpcg_evo}
+\end{figure}
+
+正式长跑报告（\texttt{FORMAL\_CPU\_HPCG\_1228\_1810s\_4x16\_352.txt}）的细粒度剖析显示：全过程持续 2109.43\,s（平均主频 2317\,MHz，\texttt{ext\_cpu}=490.7\%），完成 49 组 $\times$ 50 次 = 2450 次共轭梯度迭代，所有 4 项 V\&V 检验均为 \texttt{PASSED}（缩放残差均值 $0.00532953$，方差 $0$）。各核心算子耗时与性能分解如下：
+\begin{itemize}
+  \item \textbf{多重网格预处理（MG）}：1608.81\,s（占总时间 \textbf{76.3\%}，算力 81.52\,GFLOP/s）；
+  \item \textbf{稀疏矩阵向量乘（SpMV）}：378.07\,s（\textbf{17.9\%}，62.03\,GFLOP/s）；
+  \item \textbf{全局规约通信（\texttt{ALL\_reduce}）}：60.94\,s（2.9\%）；
+  \item \textbf{向量线性组合（WAXPBY）与点积（DDOT）}：分别为 49.31\,s（2.3\%）与 12.29\,s（0.6\%）；
+  \item \textbf{带宽与评分折减}：有效总带宽达 \textbf{574.332\,GB/s}（读 466.523\,GB/s + 写 107.809\,GB/s），裸总算力（Raw Total）为 75.7374\,GFLOP/s，经优化准备阶段（3.82\,s）与初始化阶段（2.18\,s）折减后，HPCG 2.4 评分为 75.072\,G，最终官方有效成绩为 \textbf{74.6966\,GFLOP/s}，证实双路 16 通道 DDR5 内存子系统已被充分压榨。
+\end{itemize}
+
+最终双路精确绑核脚本 \texttt{rank\_wrap.sh} 与启动命令见代码清单~\ref{lst:hpcg_wrap}。
+
+\begin{lstlisting}[language=bash,caption={CPU HPCG 双路显式物理核/NUMA 绑定脚本（rank\_wrap.sh）与正式长跑启动命令},label={lst:hpcg_wrap}]
+#!/usr/bin/env bash
+# rank_wrap.sh: Enforce strict physical-core & local-NUMA isolation for 4 ranks x 16 threads
+RANK=${PMI_RANK:-0}
+case $RANK in
+  0) CORES="0-15";  MEM=0 ;;
+  1) CORES="16-31"; MEM=0 ;;
+  2) CORES="32-47"; MEM=1 ;;
+  3) CORES="48-63"; MEM=1 ;;
+esac
+export OMP_NUM_THREADS=16
+export KMP_AFFINITY="granularity=fine,compact,1,0"
+export KMP_BLOCKTIME=200
+exec numactl --membind=${MEM} taskset -c ${CORES} "$@"
+
+# --- Formal 1810s execution command (global grid 704x704x352, 124.705 GB) ---
+# hpcg.dat contains: "352 352 352" (line 3) and "1810" (line 4)
+I_MPI_PIN=0 mpirun -np 4 ./rank_wrap.sh \
+  /opt/intel/oneapi/2025.0/share/mkl/benchmarks/hpcg/hpcg_cpu/bin/xhpcg_avx512 \
+  -n352 -t1810
+\end{lstlisting}
+
+% ============================================================================
+\section{GPU（RTX 4090）HPL 与 HPCG 基准调优}
+\label{sec:gpu_bench}
+
+\subsection{GPU HPL：显存容量边界探测与 94.0\% 理论峰值效率}
+
+NVIDIA RTX 4090 配备 24,564\,MiB GDDR6X 显存，但消费级 Ada 架构的 FP64 吞吐受限于 $1/64$ 硬件比例（理论上限约 1.290\,TFLOP/s）。使用 NVIDIA 官方 \texttt{cuda13/hpl.sh} 容器化基准，在 $P\times Q = 1\times 1, NB = 1024$ 条件下对矩阵规模 $N$ 执行显存边界二分探测（图~\ref{fig:gpu_opt}a）：
+\begin{itemize}
+  \item \textbf{$N=46080$（最终锁定）}：显存占用 23.68 / 24.56\,GB（利用率 96.4\%），跑出 \textbf{1.212\,TFLOP/s}（\texttt{PASSED}，耗时 53.83\,s，残差 $4.67\times 10^{-11}$），达到芯片 FP64 理论峰值的 \textbf{94.0\%}。
+  \item \textbf{$N=46592$（上限饱和验证）}：显存升至 24.15\,GB，成绩同为 1.212\,TFLOP/s，证实计算单元已完全饱和，继续增大矩阵不再带来增益。
+  \item \textbf{$N=47104$（OOM 硬边界）}：触发 \texttt{cudaMalloc} 显存溢出（OOM），精准标定出 24\,GB 显存的物理边界。
+\end{itemize}
+
+\subsection{GPU HPCG：宿主线程竞争诊断、\texorpdfstring{\texttt{PASSIVE}}{PASSIVE} 策略与网格边界}
+
+与 GPU HPL 的算力饱和不同，RTX 4090 凭借 1008\,GB/s 的超高 GDDR6X 显存带宽，在 GPU HPCG 上展现出远超双路 CPU 的绝对吞吐优势。然而，我们在早期与 CPU 任务并发运行阶段观察到 GPU HPCG 成绩异常偏低，仅为 \textbf{142.832\,GFLOP/s}。
+
+深入排查发现，瓶颈并非出在 GPU 计算内核本身，而是出在\textbf{宿主 CPU 同步开销}：GPU HPCG 在每个共轭梯度迭代步都需要宿主侧 OpenMP 线程协调核函数发射与收敛判定；默认 \texttt{OMP\_WAIT\_POLICY=ACTIVE} 下，宿主线程采用忙等自旋，与同节点高负载 CPU 进程剧烈抢占核心，导致 GPU 流水线频繁停顿（Starvation）。采取两项措施后彻底根治：
+\begin{enumerate}
+  \item 显式设置 \texttt{OMP\_WAIT\_POLICY=PASSIVE}，让空闲宿主线程主动让出 CPU 而非自旋抢占；
+  \item 严格执行独立静默测试（避免与 CPU 压测任务争抢宿主核），在 $256^3$ 网格下跑满 1802.25\,s（$\ge 1800\text{ s}$），成绩由 142.832\,G 跃升至 \textbf{175.524\,GFLOP/s}（\texttt{VALID}，HPCG 2.4 评分 176.047\,G，Raw Total 184.082\,G，单点优化提速 \textbf{+22.9\%}）。
+\end{enumerate}
+
+同时，我们对 GPU HPCG 局部网格进行了边界验证（图~\ref{fig:gpu_opt}b）：将网格增至 $288^3$ 时成绩反而跌落至 150.02\,G（下降 14.5\%，受限于 L2 缓存局部性下降与非对齐访问效率降低），增至 $304^3$ 时触发显存 OOM，从而从实验与机理两方面确认 $256^3$ 为 24\,GB 显存下的全局最优点。
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.98\linewidth]{fig5_gpu_boundary_and_hpcg_opt.png}
+  \caption{NVIDIA RTX 4090 GPU 调优分析：（a）GPU HPL 显存容量边界（46080 / 46592 / 47104 OOM）与 94.0\% FP64 峰值达成；（b）GPU HPCG 消除宿主线程竞争后的性能跃升（+22.9\%）及网格边界验证（$256^3 / 288^3 / 304^3$）。}
+  \label{fig:gpu_opt}
+\end{figure}
+
+% ============================================================================
+\section{跨基准架构对比、合规性校验与可复现交付规范}
+\label{sec:summary}
+
+\subsection{计算墙 vs 带宽墙、CPU vs GPU 架构特征横评}
+
+将四项已锁定的最优成绩置于同一架构坐标系中对比（表~\ref{tab:arch_compare}），可以清晰揭示不同硬件在两类科学计算负载下的本质差异：
+\begin{itemize}
+  \item \textbf{CPU：双精度通用算力占优，HPCG/HPL 比率仅 1.84\%}。双路 Xeon Gold 6430 拥有 64 核 AVX-512 强双精度管线（HPL 达 4.062\,T，为 RTX 4090 的 3.35 倍），但 DDR5 实测有效带宽为 574.3\,GB/s，导致稀疏求解 HPCG（74.70\,G）仅为稠密求解 HPL 的 1.84\%，凸显现代高端服务器 CPU 的“内存墙”剪刀差。
+  \item \textbf{RTX 4090 GPU：极高显存带宽 + 精简 FP64，HPCG/HPL 比率高达 14.48\%}。RTX 4090 虽然 FP64 单元比例较低（HPL 仅 1.212\,T），但其 1008\,GB/s GDDR6X 带宽近乎双路服务器 DDR5 有效带宽的 1.75 倍，推动 GPU HPCG 达到 175.524\,G（双路 CPU 的 2.35 倍），HPCG/HPL 比率高达 14.48\%。
+\end{itemize}
+
+\begin{table}[H]
+  \centering
+  \caption{CPU 与 GPU 在 HPL（计算密集型）与 HPCG（访存密集型）上的跨架构效率对比}
+  \label{tab:arch_compare}
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}lcccccY@{}}
+    \toprule
+    \textbf{计算平台} & \textbf{HPL 实测} & \textbf{FP64 峰值效率} & \textbf{HPCG 实测} & \textbf{实测/标称带宽} & \textbf{HPCG / HPL} & \textbf{核心瓶颈与调优抓手} \\
+    \midrule
+    双路 Xeon 6430 & 4.06191\,T & 91.6\% & 74.6966\,G & 574.3\,GB/s（实测） & 1.84\% & NUMA 局部性、$2\times 1$ 网格、\texttt{DEPTH=2}、双路显式绑核 \\
+    NVIDIA RTX 4090 & 1.212\,T & 94.0\% & 175.524\,G & 1008\,GB/s（标称） & 14.48\% & 显存容量边界（$N\!=\!46080$ / $256^3$）、\texttt{PASSIVE} 消除宿主争抢 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{数学残差、V\&V 校验与比赛提交目录规范}
+
+依据 ASC 竞赛官方基准验收标准，所有正式成绩均通过了严格的数值与时长合规核查：
+\begin{enumerate}
+  \item \textbf{HPL 数值正确性校验}：缩放残差必须满足
+  \begin{equation}
+    \frac{\|Ax - b\|_\infty}{\varepsilon \cdot (\|A\|_\infty \|x\|_\infty + \|b\|_\infty) \cdot N} < 16.0
+    \label{eq:hpl_res}
+  \end{equation}
+  实测 CPU HPL 残差为 $4.266\times 10^{-3}$、GPU HPL 残差为 $4.67\times 10^{-11}$，均远低于 16.0 阈值且输出 \texttt{PASSED}。
+  \item \textbf{HPCG 合规性校验}：必须同时满足四项硬指标——（i）4 项 V\&V 数值测试（谱性质、对称性、残差收敛、迭代一致性）全部 \texttt{PASSED}；（ii）正式测试总时长 \texttt{Total $\ge$ 1800\,s}（实测 CPU 为 2109.43\,s、GPU 为 1802.25\,s）；（iii）报告结尾明确声明 \texttt{HPCG result is VALID}；（iv）\textbf{严禁出现 \texttt{QuickPath} 缩短路径警告}。
+\end{enumerate}
+
+所有原始日志文件、输入配置与启动脚本已按 ASC 官方 FTP 验收目录结构完整归档（代码清单~\ref{lst:submit_tree}），保证评审组可一键溯源与复现。
+
+\begin{lstlisting}[caption={ASC26 基准成绩原始输出与复现脚本归档目录结构},label={lst:submit_tree}]
+submission_archive/
+|-- HPL/
+|   |-- cpu/
+|   |   |-- formal_N122880.out                  # 4.06191 TFLOP/s, PASSED, 304.53s
+|   |   |-- HPL.dat                             # N=122880, NB=384, P=2, Q=1, PFACT=2, DEPTH=2
+|   |   `-- runme_intel64_prv                   # Explicit HPL_HOST_NODE=0-0 / 1-1 binding
+|   `-- gpu/
+|       |-- formal_gpu_hpl_N46080.out           # 1.212 TFLOP/s, PASSED, 53.83s
+|       `-- HPL.dat                             # N=46080, NB=1024, P=1, Q=1
+`-- HPCG/
+    |-- cpu/
+    |   |-- FORMAL_CPU_HPCG_1228_1810s_4x16_352.txt  # 74.6966 GFLOP/s, VALID, 2109.43s
+    |   |-- hpcg.dat                            # 352 352 352 / 1810
+    |   `-- rank_wrap.sh                        # I_MPI_PIN=0 + taskset + numactl --membind
+    `-- gpu/
+        |-- formal_gpu_hpcg_256_1800s.txt       # 175.524 GFLOP/s, VALID, 1802.25s
+        `-- run_gpu_hpcg.sh                     # OMP_WAIT_POLICY=PASSIVE, solo quiet run
+\end{lstlisting}
+
+\begin{tcolorbox}[highlightbox,title={\textbf{总结与工程启示}}]
+本次 HPL 与 HPCG 独立调优实践表明，在没有外部参考分数的真实竞赛场景中，高性能计算优化绝非盲目的“参数穷举”，而是\textbf{硬件物理建模 $\rightarrow$ 微基准定量归因 $\rightarrow$ 源码/系统级排障 $\rightarrow$ 受控实验验证}的闭环工程方法。在共享节点存在后台虚拟机持续干扰的不利条件下，团队依然推动 CPU HPL 达实测主频理论峰值 91.6\%（较初始基线提速 4.59$\times$）、CPU HPCG 释放 574.3\,GB/s 双路带宽（较初始基线提速 9.36$\times$）、GPU HPL 达 94.0\% FP64 峰值、GPU HPCG 消除宿主瓶颈提速 +22.9\%，形成了逻辑严密、数据完整、可独立验证复现的高质量赛题成果。
+\end{tcolorbox}
+
+\end{document}
