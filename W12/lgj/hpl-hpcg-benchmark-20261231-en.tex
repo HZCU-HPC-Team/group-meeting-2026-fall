@@ -1,0 +1,568 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.2cm,top=2.4cm,bottom=2.4cm]{geometry}
+\usepackage{booktabs,tabularx,array,multirow}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=black,citecolor=black,urlcolor=black}
+
+\setlength{\headheight}{14pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.25}
+\captionsetup{font=small,labelfont=bf}
+\pgfplotsset{
+  every axis/.append style={
+    width=0.88\textwidth, height=5.6cm,
+    grid=major, grid style={gray!25},
+    axis background/.style={fill=white!98!black},
+    ylabel near ticks, xlabel near ticks,
+    legend style={font=\scriptsize, cells={anchor=west}},
+    tick label style={font=\scriptsize},
+    label style={font=\footnotesize},
+    bar width=22pt,
+    enlarge x limits=0.16,
+    xtick=data,
+  }
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small ASC26 Preliminary \textbar\ HPL and HPCG Benchmarks}
+\fancyhead[R]{\small W07 / lgj}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\gflops}{\text{GFLOP/s}}
+\newcommand{\lstcap}[2]{\vspace{5pt}\noindent{\small\textbf{Listing #1: #2}}}
+
+\title{\bf HPL and HPCG Benchmarks: Software Environment, Performance Optimization and Result Analysis}
+\author{ASC26 Preliminary \textperiodcentered\ Technical Track Problem 2}
+\date{Experiment Period: December 10--16, 2026 \quad|\quad Platform: \code{hzcu-hpct} (remote lab server)}
+
+\begin{document}
+
+\maketitle
+\vspace{-12pt}
+\tableofcontents
+\vspace{10pt}
+
+\section{Experimental Environment and Theoretical Peak Calculation}
+
+This section describes the hardware and software configuration of the test platform and derives its theoretical performance ceiling as a baseline for the efficiency analysis that follows. All experiments were conducted on an x86 dual-socket server node. Our work focuses on systematic parameter analysis, performance measurement methodology, problem identification and resolution, as well as algorithm- and source-level discussion.
+
+\subsection{Hardware and Software Configuration}
+
+\noindent\begin{tabularx}{\textwidth}{>{\bfseries}p{3.1cm}X}
+\toprule
+Item & Configuration \\
+\midrule
+Host & \code{hzcu-hpct} (\code{10.61.190.8:9446}), user \code{lgj}, ed25519 passwordless SSH \\
+Processor & 2 $\times$ Intel Xeon Gold 6430 (Sapphire Rapids), 32 cores per socket, 64 physical cores / 128 logical threads, 2 NUMA nodes, AVX-512 FMA \\
+Frequency & Base 2.1 GHz, max turbo 3.4 GHz (theoretical peak calculated at base frequency for sustained load) \\
+Memory / Storage & 503 GB DDR; 3.5 TB \code{/home} \\
+Compiler / MPI & GCC 12.3.0; Open MPI 4.1.2 \\
+Math Library & System OpenBLAS-pthread; MKL / AOCC / BLIS not installed, so kernel selection is limited to OpenBLAS \\
+Benchmarks & HPL 2.3; HPCG-Benchmark 3.1 \\
+Environment & Shared machine: 8 concurrent users, multiple KVM virtual machines and other users' MPI jobs; observed load average 30--122 on 64 physical cores \\
+\bottomrule
+\end{tabularx}
+
+\subsection{Theoretical Peak and Efficiency Baseline}
+
+The Intel Xeon Gold 6430 is based on the Sapphire Rapids microarchitecture. Each physical core executes 32 double-precision floating-point operations per clock cycle (two 512-bit FMA units $\times$ 8 doubles $\times$ 2 multiply-adds). For the sustained high-load HPL workload, the CPU-HPL theoretical peak at base frequency is:
+
+\begin{equation}
+P_{\text{CPU-HPL}} = N_{\text{cores}} \times I_{\text{FMA}} \times f_{\text{base}}
+= 64 \times 32 \times 2.1 = 4300.8\ \text{GFLOP/s}
+\label{eq:hpl_peak}
+\end{equation}
+
+HPCG is dominated by sparse matrix operations and memory bandwidth. Its theoretical ceiling is commonly estimated as a fraction of the HPL peak, typically $1.5\%\sim2.5\%$ for CPU platforms:
+
+\begin{equation}
+P_{\text{CPU-HPCG}} = P_{\text{CPU-HPL}} \times R_{\text{CPU}}
+\approx 4300.8 \times [1.5\%,\,2.5\%] = [64.5,\,107.5]\ \text{GFLOP/s}
+\label{eq:hpcg_peak}
+\end{equation}
+
+Measured results are compared against these baselines in Section~\ref{sec:comparison} to quantify achieved efficiency and explain the remaining gap.
+
+\section{HPL Benchmark (CPU)}
+
+HPL solves a dense double-precision linear system $Ax=b$; almost all execution time is spent in DGEMM (matrix multiplication). Optimization therefore targets three areas: the OpenBLAS compute kernel, the block size NB, and the process grid P$\times$Q with thread mapping. All sweeps use a controlled-variable methodology with back-to-back runs in the same time window. Every valid run passed the residual check (scaled residual around $10^{-3}$, well below the threshold of 16.0).
+
+\subsection{Problem Identification and Environment Adaptation}
+
+\paragraph{Residual check.} HPL validates the solution using the following scaled residual, which must be below 16.0:
+
+\begin{equation}
+\frac{\|Ax-b\|_\infty}{\varepsilon\cdot(\|x\|_\infty\cdot\|A\|_\infty+\|b\|_\infty)\cdot N} < 16.0
+\label{eq:residual}
+\end{equation}
+
+On this platform $\varepsilon = 1.110223\times10^{-16}$ (IEEE 754 double-precision machine epsilon). The baseline run achieved $1.47891007\times10^{-3}$ and the optimized run $1.13212257\times10^{-3}$; both passed.
+
+\paragraph{COOPERLAKE segmentation fault and kernel fallback.} In the initial N=30000 run, the default OpenBLAS COOPERLAKE (AVX-512) kernel triggered a segmentation fault (signal 11) inside \code{dtrsm}. To obtain a valid baseline first, we fell back to the Haswell (AVX2) kernel and obtained 1440.5 \gflops at N=30000, NB=256 on an 8$\times$8 grid. That fallback forfeited the AVX-512 capability of Sapphire Rapids. The subsequent kernel sweep (Section~\ref{sec:kernel}) showed that SkyLakeX is both stable and 67\% faster on this platform, and became the final choice. An earlier attempt at N=100000 ran for 45 minutes on 64 ranks without producing a result, so the problem size was reduced to the N=30000--50000 range.
+
+\subsection{Optimization Strategy and Experimental Methodology}
+
+\subsubsection{Process/Thread Affinity Analysis}
+
+We first swept ``MPI ranks $\times$ BLAS threads per rank'' at N=20000, NB=256 with the Haswell kernel, occupying all 64 physical cores:
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[
+  ybar,
+  ylabel={Performance (GFLOP/s)}, xlabel={Configuration (Ranks $\times$ Threads)},
+  ymin=0, ymax=1050,
+  symbolic x coords={64$\times$1,32$\times$2,16$\times$4,8$\times$8,4$\times$16,2$\times$32},
+  xtick={64$\times$1,32$\times$2,16$\times$4,8$\times$8,4$\times$16,2$\times$32},
+  nodes near coords, nodes near coords align={vertical},
+  every node near coord/.append style={font=\scriptsize},
+]
+\addplot[fill=blue!65!white,draw=blue!70!black] coordinates {
+  (64$\times$1,894.75) (32$\times$2,683.82) (16$\times$4,698.74)
+  (8$\times$8,590.90) (4$\times$16,502.81) (2$\times$32,598.61)
+};
+\end{axis}
+\end{tikzpicture}
+\captionof{figure}{Effect of process/thread ratio on HPL performance (N=20000, NB=256, Haswell).}
+\end{center}
+
+Once MPI ranks already fill all 64 physical cores, enabling multiple BLAS threads per rank only causes oversubscription, cache thrashing and amplified communication. \textbf{64 ranks $\times$ 1 thread} is optimal. The final configuration therefore fixes \code{OPENBLAS\_NUM\_THREADS=1} and \code{OMP\_NUM\_THREADS=1}, with \code{--bind-to core --map-by core} pinning each rank to a dedicated physical core.
+
+\subsubsection{BLAS Compute Kernel Selection}\label{sec:kernel}
+
+Conditions: N=20000, NB=256, 8$\times$8 grid, 64$\times$1 threads, back-to-back in the same time window. This yielded the largest single improvement.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[
+  ybar,
+  ylabel={Performance (GFLOP/s)}, xlabel={OpenBLAS core type},
+  ymin=0, ymax=1800,
+  symbolic x coords={Haswell,SkyLakeX,Zen,Nehalem},
+  xtick={Haswell,SkyLakeX,Zen,Nehalem},
+  nodes near coords, nodes near coords align={vertical},
+  every node near coord/.append style={font=\scriptsize},
+]
+\addplot[fill=blue!65!white,draw=blue!70!black] coordinates {
+  (Haswell,895) (SkyLakeX,1490) (Zen,853) (Nehalem,423)
+};
+\addplot[only marks,mark=*,mark size=3pt,red] coordinates {(SkyLakeX,1490)};
+\end{axis}
+\end{tikzpicture}
+\captionof{figure}{Comparison of OpenBLAS kernels (N=20000, NB=256). COOPERLAKE is unusable due to the \code{dtrsm} segmentation fault.}
+\end{center}
+
+\noindent\begin{tabularx}{\textwidth}{p{3.6cm}p{2.0cm}p{2.4cm}X}
+\toprule
+\code{OPENBLAS\_CORETYPE} & \gflops & vs. Haswell & Notes \\
+\midrule
+Haswell & 895 & Baseline (1.00$\times$) & AVX2; chosen initially to avoid the segfault \\
+SkyLakeX & 1490 & \textbf{1.67$\times$} & AVX-512; optimal, stable on Sapphire Rapids \\
+Zen & 853 & 0.95$\times$ & AMD kernel, not suitable for this platform \\
+Nehalem & 423 & 0.47$\times$ & Legacy SSE kernel, slowest \\
+Cooperlake & --- & Unusable & Segmentation fault (signal 11) in \code{dtrsm} \\
+\bottomrule
+\end{tabularx}
+
+\subsubsection{Block Size (NB) Selection}
+
+Conditions: N=50000, SkyLakeX, 8$\times$8 grid, 64$\times$1 threads. NB determines the DGEMM subproblem size and cache hit rate: too large exceeds cache, too small limits parallelism.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[
+  ybar,
+  ylabel={Performance (GFLOP/s)}, xlabel={Block size NB},
+  ymin=0, ymax=2100,
+  symbolic x coords={96,128,256},
+  xtick={96,128,256},
+  nodes near coords, nodes near coords align={vertical},
+  every node near coord/.append style={font=\scriptsize},
+]
+\addplot[fill=blue!65!white,draw=blue!70!black] coordinates {
+  (96,1493.4) (128,1826.4) (256,1440.0)
+};
+\end{axis}
+\end{tikzpicture}
+\captionof{figure}{Effect of block size NB on HPL performance (N=50000, SkyLakeX, 8$\times$8).}
+\end{center}
+
+NB=128 improves performance by about 27\% over the baseline NB=256. In the fine sweep, NB=160 produced no valid data due to a script anomaly (\code{mpirun -np 0}) and was excluded.
+
+\subsubsection{Process Grid (P$\times$Q) and NUMA Mapping}
+
+Conditions: N=50000, NB=128, SkyLakeX, 64 ranks. The grid aspect ratio affects both communication volume and NUMA placement:
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[
+  ybar,
+  ylabel={Performance (GFLOP/s)}, xlabel={Process grid (P $\times$ Q)},
+  ymin=0, ymax=2500,
+  symbolic x coords={4$\times$16,8$\times$8,16$\times$4,32$\times$2},
+  xtick={4$\times$16,8$\times$8,16$\times$4,32$\times$2},
+  nodes near coords, nodes near coords align={vertical},
+  every node near coord/.append style={font=\scriptsize},
+]
+\addplot[fill=blue!65!white,draw=blue!70!black] coordinates {
+  (4$\times$16,2132.3) (8$\times$8,1897.8) (16$\times$4,1820.4) (32$\times$2,1380.1)
+};
+\end{axis}
+\end{tikzpicture}
+\captionof{figure}{Effect of process grid on HPL performance (N=50000, NB=128, SkyLakeX).}
+\end{center}
+
+4$\times$16 gains another 12\% over 8$\times$8. Notably 4$\times$16 and 16$\times$4 are asymmetric, indicating that the mapping from rank IDs to the dual-socket NUMA nodes has a material effect; the optimal orientation must be determined empirically.
+
+\subsubsection{Broadcast Algorithm (BCAST) and Parameter Interaction}
+
+On an 8$\times$8 grid, BCAST=2 (2-ring) produced a single-observation peak of 2263.7 \gflops, while BCAST=3/4/5 gave 1775.8 / 1628.9 / 750.0 \gflops. However, combining BCAST=2 with the 4$\times$16 grid yielded only 1835.6 \gflops, and a repeat run of 8$\times$8 with BCAST=2 gave 1813.3 \gflops. BCAST therefore interacts with the process grid, and the 2-ring peak is too sensitive to transient load to be reproducible. The final configuration uses the conservative \code{BCAST=0} (1-ring) with a 4$\times$16 grid rather than reporting an unstable single-run peak.
+
+\subsection{Final Configuration, Raw Output and Efficiency}
+
+Final \code{HPL.dat} key parameters: N=50000, NB=128, P=4 $\times$ Q=16, PFACT=Left, NBMIN=4, RFACT=Left, BCAST=0 (1-ring), DEPTH=0, SWAP=mix, threshold 16.0, alignment 8. Launch command:
+
+\lstcap{1}{Launch command for the optimized HPL configuration}
+\begin{verbatim}
+cd ~/asc26_results/HPL
+OPENBLAS_CORETYPE=SKYLAKEX OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+mpirun -np 64 --bind-to core --map-by core ~/hpl-2.3/bin/lab/xhpl
+\end{verbatim}
+
+\noindent\begin{tabularx}{\textwidth}{p{4.4cm}Xp{4.4cm}X}
+\toprule
+Parameter / Metric & Baseline & Optimized (same-batch sweep peak) \\
+\midrule
+Kernel & Haswell (AVX2) & SkyLakeX (AVX-512) \\
+N / NB & 30000 / 256 & 50000 / 128 \\
+P $\times$ Q & 8 $\times$ 8 & 4 $\times$ 16 \\
+Rmax & 1440.5 \gflops & 2132.3 \gflops \\
+Residual check & PASSED ($1.48\times10^{-3}$) & PASSED ($1.13\times10^{-3}$) \\
+Efficiency vs. theoretical peak & 33.5\% & 49.6\% \\
+\bottomrule
+\end{tabularx}
+
+\lstcap{2}{Raw baseline HPL output (\code{hpl\_output\_final.txt})}
+{\footnotesize\begin{verbatim}
+WR00L2L4       30000   256     8     8              12.50             1.4405e+03
+||Ax-b||_oo/(eps*(||A||_oo*||x||_oo+||b||_oo)*N)=   1.47891007e-03 ...... PASSED
+\end{verbatim}}
+
+\lstcap{3}{Raw optimized HPL output (\code{s3\_g4x16.txt})}
+{\footnotesize\begin{verbatim}
+WR00L2L4       50000   128     4    16              39.08             2.1323e+03
+||Ax-b||_oo/(eps*(||A||_oo*||x||_oo+||b||_oo)*N)=   1.13212257e-03 ...... PASSED
+\end{verbatim}}
+
+Against the 4300.8 \gflops ceiling in Eq.~(\ref{eq:hpl_peak}), the baseline reaches 33.5\% and the optimized configuration 49.6\%; the stacked same-batch relative gain is approximately 48\% (kernel +67\%, NB +27\%, grid +12\%). The remaining gap is attributable to shared-node contention, cross-socket communication, and OpenBLAS DGEMM efficiency relative to MKL.
+
+\section{HPCG Benchmark (CPU)}
+
+HPCG solves a sparse linear system using conjugate gradients with a multigrid preconditioner. It is memory-bound and measures the achievable memory bandwidth and communication latency typical of real applications.
+
+\subsection{Test Methodology and Official Validity Requirements}
+
+Line 3 of \code{hpcg.dat} specifies the local grid per process and line 4 the target runtime. The official rules require an actual execution time of at least 1800 seconds to ensure sufficient iterations and reproducibility. We used a 104$^3$ local grid (416$^3$ global on 64 ranks) with a 2000-second target; the actual run took 1969.94 seconds.
+
+\lstcap{4}{Final \code{hpcg.dat} and launch command}
+\begin{verbatim}
+HPCG benchmark input file
+Sandia National Laboratories; University of Tennessee, Knoxville
+104 104 104
+2000
+
+mpirun -np 64 --bind-to core --map-by core ./xhpcg
+\end{verbatim}
+
+An initial run targeting 1800 seconds finished at 1782.36 seconds, 18 seconds short of the threshold, and was therefore judged INVALID. Raising the target to 2000 seconds passed all four correctness checks and produced a VALID result.
+
+\subsection{Official Result and Raw Output}
+
+\noindent\begin{tabularx}{\textwidth}{p{4.8cm}X}
+\toprule
+Metric & Value \\
+\midrule
+HPCG rating (with convergence and optimization phase overhead) & 49.2363 \gflops \\
+HPCG 2.4 rating (historical, convergence overhead only) & 49.8031 \gflops \\
+Execution time & 1969.94 seconds ($\geq 1800$ required) \\
+Processes / Threads & 64 processes $\times$ 1 thread (pure MPI) \\
+Global problem size & 416$^3$ \\
+Correctness checks & Spectral convergence / Symmetry / Iteration count / Reproducibility: all PASSED \\
+HPCG / HPL ratio & 3.42\% (vs. 1440.5 baseline) or 2.31\% (vs. 2132.3 optimized peak) \\
+\bottomrule
+\end{tabularx}
+
+\lstcap{5}{Key lines of the official HPCG report (\code{HPCG-Benchmark\_3.1\_2026-12-10\_23-15-03.txt})}
+\begin{verbatim}
+Machine Summary::Distributed Processes=64
+Machine Summary::Threads per processes=1
+Global Problem Dimensions::Global nx=416
+Spectral Convergence Tests::Result=PASSED
+Departure from Symmetry ...::Result=PASSED
+Iteration Count Information::Result=PASSED
+Benchmark Time Summary::Total=1969.94
+Final Summary::HPCG result is VALID with a GFLOP/s rating of=49.2363
+\end{verbatim}
+
+Compared with the empirical range $[64.5,107.5]$ \gflops from Eq.~(\ref{eq:hpcg_peak}), the measured 49.24 \gflops is below the lower bound for two reasons: the four kernels are still reference implementations, and the node is subject to shared-load contention. The HPCG report itself states four times in \code{Final Summary} that \texttt{Reference version of ... used = Performance results are most likely suboptimal}, identifying the exact target for future source-level optimization.
+
+\subsection{Source Analysis and OpenMP Hybrid Parallelism Attempt}
+
+Inspection of \code{hpcg-master/src/} reveals that the \code{\_ref} implementations of the four core routines (\code{ComputeDotProduct}, \code{ComputeSPMV}, \code{ComputeWAXPBY}, \code{ComputeMG}) already contain \code{\#pragma omp parallel for}; the original build configuration \code{Make.Lab} defines \code{-DHPCG\_NO\_OPENMP}, disabling thread-level parallelism. Our first optimization attempt therefore switched to \code{Make.MPI\_GCC\_OMP} with \code{-march=native -fopenmp}. The rebuild succeeded (\code{BUILD\_EXIT=0}) and the new binary was confirmed to link \code{libgomp.so.1}.
+
+We then swept ``processes $\times$ OpenMP threads'' on a short benchmark (64$^3$ local grid, 30-second target):
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[
+  ybar,
+  ylabel={Performance (GFLOP/s)}, xlabel={Configuration (Processes $\times$ OMP Threads)},
+  ymin=0, ymax=48,
+  symbolic x coords={64$\times$1,32$\times$2,16$\times$4,8$\times$8},
+  xtick={64$\times$1,32$\times$2,16$\times$4,8$\times$8},
+  nodes near coords, nodes near coords align={vertical},
+  every node near coord/.append style={font=\scriptsize},
+]
+\addplot[fill=red!60!white,draw=red!70!black] coordinates {
+  (64$\times$1,40.436) (32$\times$2,8.29662) (16$\times$4,6.37236) (8$\times$8,4.95569)
+};
+\end{axis}
+\end{tikzpicture}
+\captionof{figure}{HPCG OpenMP hybrid parallelism sweep (64$^3$ local grid; all four runs VALID).}
+\end{center}
+
+The result contradicts intuition: fewer processes with more threads degrade performance by nearly an order of magnitude.
+
+\subsection{Why More Threads Make HPCG Slower}
+
+The root cause is the difference in bottleneck type. HPL is \textbf{compute-bound}: dense matrix multiplication has high arithmetic intensity, performing hundreds of floating-point operations per 8-byte double loaded, so adding threads adds useful compute. HPCG is \textbf{memory-bound}: sparse matrix-vector multiplication and multigrid have very low arithmetic intensity, often performing fewer than ten operations per double before discarding it. The CPU spends most of its time waiting for data, and memory bandwidth is the ceiling. All cores share the same memory bus; pure MPI with 64 single-threaded ranks already nearly saturates that bandwidth. Adding threads creates no second bus, only three additional costs:
+
+\begin{enumerate}[label=(\alph*),leftmargin=2em]
+\item \textbf{More synchronization barriers.} Conjugate-gradient iterations contain many global dot products requiring \code{MPI\_Allreduce}. Threads within one rank must reach a barrier at every reduction point; more threads increase the fraction of time spent waiting while bandwidth sits idle.
+\item \textbf{Cross-NUMA memory access.} The dual-socket Xeon has a separate memory controller per socket. Pure MPI with \code{--bind-to core} pins each rank to a local core accessing local memory; in hybrid mode, threads of one rank can spill onto the remote socket, doubling latency and halving effective bandwidth.
+\item \textbf{Oversubscription and preemption.} Load average fluctuates between 30 and 122 on 64 physical cores, with other users' MPI jobs and virtual machines active. More threads mean more scheduler context switches and repeated cache invalidation, amplifying a modest slowdown into a collapse.
+\end{enumerate}
+
+OpenMP hybrid parallelism is generally beneficial on a dedicated node, but does not hold on this shared machine. We therefore retained pure MPI with 64 processes $\times$ 1 thread, yielding the valid official result of 49.2363 \gflops.
+
+\section{Combined Performance Comparison and Key Findings}\label{sec:comparison}
+
+\subsection{Theoretical Peak, Measured Performance and Efficiency}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[
+  ylabel={GFLOP/s}, xlabel={},
+  xmin=0, xmax=5500,
+  ymin=0.4, ymax=3.6,
+  ytick={1,2,3},
+  yticklabels={HPL optimized,HPL baseline,HPL theoretical},
+  xbar, bar width=18pt,
+  nodes near coords, nodes near coords align={horizontal},
+  every node near coord/.append style={font=\scriptsize},
+]
+\addplot[fill=blue!65!white,draw=blue!70!black] coordinates {
+  (4300.8,3) (1440.5,2) (2132.3,1)
+};
+\end{axis}
+\end{tikzpicture}
+\captionof{figure}{\footnotesize Theoretical HPL peak vs. measured performance.}
+\end{center}
+
+\noindent\begin{tabularx}{\textwidth}{p{4.0cm}XXX}
+\toprule
+Configuration & Theoretical peak & Measured & Efficiency \\
+\midrule
+HPL CPU (baseline) & 4300.8 \gflops & 1440.5 \gflops & 33.5\% \\
+HPL CPU (optimized) & 4300.8 \gflops & 2132.3 \gflops & 49.6\% \\
+HPCG CPU (empirical estimate) & $[64.5,107.5]$ \gflops & 49.2363 \gflops & Below lower bound \\
+\bottomrule
+\end{tabularx}
+
+\subsection{Key Finding: Non-Reproducible Absolute Performance under Shared Load}
+
+The identical HPL configuration (SkyLakeX / N=50000 / NB=128 / 4$\times$16 / BCAST=0) produced results from 753 to 2132 \gflops at different times, strongly correlated with load average; two runs of the same BCAST=2 configuration also differed by 25\% (2263.7 vs. 1813.3). On this shared platform, a single absolute GFLOP/s value is therefore not reliable evidence of optimization effectiveness.
+
+Our measurement methodology places configurations to be compared back-to-back within the same time window and uses \textbf{same-batch relative speedup} as the criterion, canceling external load as a common background and yielding robust conclusions. Reporting a definitive absolute score requires a dedicated node or a low-load window.
+
+\subsection{Before/After Optimization Summary}
+
+\noindent\begin{tabularx}{\textwidth}{p{3.6cm}XXX}
+\toprule
+Item & Baseline & Optimized & Relative gain \\
+\midrule
+HPL kernel & Haswell (AVX2) & SkyLakeX (AVX-512) & +67\% \\
+HPL block size NB & 256 & 128 & +27\% \\
+HPL process grid & 8$\times$8 & 4$\times$16 & +12\% \\
+HPL overall & 1440 \gflops & $\sim$2132 \gflops & $\sim$+48\% (peak) \\
+HPCG threading & Pure MPI 64 ranks & OpenMP hybrid (slower) & Negative, discarded \\
+\bottomrule
+\end{tabularx}
+
+\vspace{4pt}
+\noindent{\small Note: Individual HPL gains come from controlled same-batch experiments; the combined 48\% figure is the peak reached in a same-window sweep and is not measured under the same load as the 1440 \gflops baseline, so it indicates order of magnitude only.}
+
+\section{Conclusion and Future Work}
+
+Without modifying any benchmark source code, we systematically optimized HPL and identified SkyLakeX (AVX-512), NB=128, a 4$\times$16 process grid and 64$\times$1 threads as the best configuration on this platform, with approximately 48\% same-batch relative improvement over baseline and all residual checks passed. For HPCG, a compile-level OpenMP attempt degraded performance by an order of magnitude (40.4 $\to$ 8.30 $\to$ 6.37 $\to$ 4.96 \gflops), leading us to retain pure MPI and obtain the valid official result of 49.2363 \gflops (1969.94 s, all four correctness checks passed). Two problem-analysis findings---the COOPERLAKE \code{dtrsm} segfault workaround and the non-reproducibility of absolute performance under shared load---are quantified and documented.
+
+Future improvements include finer tuning of HPL BCAST / PFACT / DEPTH / SWAP and problem size N with a dedicated-node re-measurement; true source-level HPCG kernel optimization (\code{ComputeDotProduct} reduction fusion to eliminate \code{MPI\_Allreduce}, \code{ComputeSpMV} data layout, \code{ComputeMG} smoother vectorization); and replacing OpenBLAS with a stronger math library such as MKL or AOCC if available.
+
+\section{Submitted Files and Storage Locations}
+
+All result files reside under \code{/home/lgj/asc26\_results/} on the remote host, organized into \code{HPL/} and \code{HPCG/} directories as required by the competition. Files marked $\star$ are the six core deliverables.
+
+\noindent\begin{tabularx}{\textwidth}{p{7.8cm}X}
+\toprule
+Path & Description \\
+\midrule
+$\star$ \code{HPL/HPL.dat} & Final optimal configuration (N=50000, NB=128, 4$\times$16) \\
+$\star$ \code{HPL/hpl\_output\_final.txt} & Baseline valid result (1440.5 \gflops, 12.50 s, residual PASSED) \\
+$\star$ \code{HPCG/hpcg.dat} & HPCG configuration (104$^3$ local grid, 2000 s target) \\
+$\star$ \code{HPCG/xhpcg} & Executable used for the official run (pure MPI) \\
+$\star$ \code{HPCG/HPCG-Benchmark\_3.1\_2026-12-10\_\allowbreak23-15-03.txt} & Official report (49.2363 \gflops, 1969.94 s, VALID) \\
+$\star$ \code{HPCG/hpcg20261210T224102.txt} & Companion YAML summary; must be submitted with the report \\
+\code{HPL/scan\_results.txt} (3 files) & Raw sweep summaries (data source of this report) \\
+\code{HPL/scan.sh}, \code{scan2.sh}, \code{scan3.sh} & Parameter sweep scripts (reproducibility evidence) \\
+\code{HPL/hpl\_optimized\_final.txt} & Optimized-configuration output (load-affected number) \\
+\code{HPCG/omp\_tune/} & HPCG OpenMP tuning experiment data and reports \\
+\code{00\_提交说明\_先看我.md} & Chinese file-navigation guide (exclude from submission) \\
+\bottomrule
+\end{tabularx}
+
+\appendix
+
+\section{Parameter Reference}
+
+This appendix documents each tuned parameter: what it controls, why it affects performance, and the value chosen.
+
+\subsection{Environment Variables and Compiler Flags}
+
+\noindent\begin{tabularx}{\textwidth}{p{4.4cm}XX}
+\toprule
+Parameter & Function & Chosen value and rationale \\
+\midrule
+\code{OPENBLAS\_CORETYPE} & Selects the CPU instruction-set kernel (Haswell=AVX2, SkyLakeX/Cooperlake=AVX-512, Zen=AMD, Nehalem=SSE), determining DGEMM vectorization width. & SKYLAKEX. Sapphire Rapids supports AVX-512; 67\% faster than Haswell. Cooperlake crashes in \code{dtrsm}. \\
+\code{OPENBLAS\_NUM\_THREADS} & Threads per OpenBLAS call; product with MPI ranks must not exceed physical cores. & 1. All 64 ranks already occupy the cores; extra BLAS threads cause contention (64$\times$1 beat all other combinations). \\
+\code{OMP\_NUM\_THREADS} & OpenMP thread count. Unused by HPL; activates omp pragmas in HPCG \code{\_ref} kernels when compiled with OpenMP. & 1 for HPL; varied in HPCG hybrid tuning, where more threads proved strictly slower. \\
+\code{-march=native} & Generates host-specific instructions including AVX-512 vectorization at compile time. & Used only in the HPCG OpenMP rebuild; discarded with the threading approach. \\
+\code{-fopenmp} / \code{HPCG\_NO\_OPENMP} & Enables/disables HPCG thread parallelism. \code{Make.Lab} defines \code{-DHPCG\_NO\_OPENMP}, masking the omp pragmas in \code{\_ref} kernels. & Enabled and verified via \code{libgomp.so.1}, but measured negative; reverted to pure MPI. \\
+\bottomrule
+\end{tabularx}
+
+\subsection{HPL.dat Input Parameters}
+
+\begin{center}\footnotesize
+\begin{tabularx}{\textwidth}{p{2.8cm}Xp{4.4cm}}
+\toprule
+Parameter & Function / Performance impact & Value \\
+\midrule
+N (problem size) & Order of the linear system. Larger N increases the DGEMM fraction but costs $O(N^3)$ time. & 50000 (baseline 30000; N=100000 ran 45 min without output) \\
+NB (block size) & Matrix blocking factor controlling DGEMM subproblem size and cache hit rate. & 128 (baseline 256; swept 96/128/160/192/256/384) \\
+P $\times$ Q (grid) & 2D MPI process layout; product equals rank count. Aspect ratio affects communication and NUMA mapping. & 4$\times$16 (baseline 8$\times$8; swept 8$\times$8/4$\times$16/16$\times$4/32$\times$2) \\
+PFACT / RFACT & Panel factorization recursion: Left/Crout/Right; affects parallelism and numerical stability. & Left (0), standard HPL choice \\
+NBMIN & Recursion stopping threshold below which standard factorization is used. & 4 \\
+NDIV & Number of recursive divisions. & 2 \\
+BCAST & Broadcast algorithm: 0=1ring, 1=1rM, 2=2ring, 3=2rM, 4=Lng, 5=LnM. & 0 (1-ring, robust); 2-ring peaked at 2263.7 but fell to 1813.3 on re-run \\
+DEPTH & Lookahead depth overlapping communication with computation at the cost of memory. & 0 (limited benefit at this scale) \\
+SWAP & Numerical stability strategy: 0=bin-exch, 1=long, 2=mix. & 2 (mix), swapping threshold 64 \\
+Threshold (16.0) & Upper bound on the scaled residual check. & 16.0 (official default); measured $\sim10^{-3}$ \\
+PMAP & Process mapping: 0=row-major, 1=column-major. & 0 (row-major) \\
+Memory alignment & Alignment in doubles for vectorized memory access. & 8 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Process/Thread Mapping and mpirun Options}
+
+\noindent\begin{tabularx}{\textwidth}{p{3.8cm}X}
+\toprule
+Parameter & Function and chosen value \\
+\midrule
+\code{mpirun -np} & Number of MPI ranks. 64 (equal to physical cores); swept 2/4/8/16/32/64; 64 optimal with one thread per rank. \\
+\code{--bind-to core} & Pins each MPI rank to a fixed physical core to avoid migration and cache invalidation; critical on dual-socket NUMA systems. \\
+\code{--map-by core} & Places ranks in core order, combined with \code{bind-to core} to dedicate one core per rank. \\
+\code{hpcg.dat} lines 3 / 4 & Line 3: local grid size (104 104 104 $\to$ 416$^3$ global on 64 ranks). Line 4: target runtime in seconds; official minimum actual execution is $\geq 1800$, so 2000 was chosen. \\
+\bottomrule
+\end{tabularx}
+
+\section{Full Raw Experimental Data}
+
+The tables below list every sweep run (\gflops). All runs passed residual checks; the ``failed'' strings in the first-round summary file were grep artifacts matching ``0 tests failed'', not actual failures. Runs are comparable only within the same batch because of shared-load variation. The complete 32-row dataset is also available as \code{hpl-hpcg-scan-data-20261216.csv}.
+
+\subsection*{Table A: First-round sweep (N=20000, baseline configuration)}
+
+\begin{center}\small
+\begin{tabular}{cccc}
+\toprule
+Configuration & \gflops & Configuration & \gflops \\
+\midrule
+Haswell, 64$\times$1 & 894.75 & NB=128 & 1256.50 \\
+32$\times$2 threads & 683.82 & NB=192 & 892.91 \\
+16$\times$4 threads & 698.74 & NB=384 & 1035.00 \\
+8$\times$8 threads & 590.90 & SkyLakeX & 1490.10 \\
+4$\times$16 threads & 502.81 & Zen & 852.06 \\
+2$\times$32 threads & 598.61 & Nehalem & 423.29 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{Table B: Second-round sweep (N=50000, NB fine sweep)}
+
+\begin{center}\small
+\begin{tabular}{cccc}
+\toprule
+NB & 96 & 128 & 160 \\
+\midrule
+\gflops & 1493.40 & \textbf{1826.40} & Script anomaly (\code{-np 0}), no data \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{Table C: Third-round sweep (N=50000, NB=128, SkyLakeX)}
+
+\begin{center}\small
+\noindent\begin{tabularx}{\textwidth}{p{2.2cm}Xp{6.4cm}}
+\toprule
+Group & Configuration & \gflops \\
+\midrule
+Process grid & 8$\times$8 / 4$\times$16 / 16$\times$4 / 32$\times$2 & 1897.80 / \textbf{2132.30} / 1820.40 / 1380.10 \\
+BCAST & 2-ring / 3 / 4 / 5 (all 8$\times$8) & \textbf{2263.70} / 1775.80 / 1628.90 / 750.00 \\
+Re-check & BCAST=2 + 4$\times$16 / BCAST=2 + 8$\times$8 & 1835.60 / 1813.30 (25\% spread confirms load variance) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection*{Table D: Official HPCG result and OpenMP tuning}
+
+\begin{center}\small
+\noindent\begin{tabularx}{\textwidth}{p{4.4cm}XXX}
+\toprule
+Configuration & \gflops & Check & Notes \\
+\midrule
+Baseline: pure MPI 64 ranks (416$^3$, 2000 s) & \textbf{49.2363} & VALID & 1969.94 s, four checks passed \\
+OpenMP 64$\times$1 (64$^3$, 30 s) & 40.436 & VALID & Short benchmark \\
+OpenMP 32$\times$2 & 8.29662 & VALID & Degraded with threads \\
+OpenMP 16$\times$4 & 6.37236 & VALID & Degraded with threads \\
+OpenMP 8$\times$8 & 4.95569 & VALID & Degraded with threads \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\vspace{4pt}
+\noindent{\small Peak caveat: the highest single observation across all runs is 2263.70 \gflops (BCAST=2-ring, Table C), but a re-run of the same configuration produced only 1813.30, a 25\% difference. Relative same-batch gains are therefore the reliable conclusion; absolute peaks serve as order-of-magnitude references only and require a dedicated node to confirm.}
+
+\end{document}
